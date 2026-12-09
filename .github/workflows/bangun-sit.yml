@@ -1,0 +1,162 @@
+# Bangun dan uji penginstal SIT (Sitanjak Integrated Technology): Windows setup .exe (NSIS,
+# per pengguna, tanpa hak admin) dan macOS .dmg universal, dari kode sumber privat SIDIGIT-23/sit.
+# Bila "terbitkan" dicentang, hasilnya diterbitkan di Releases SIDIGIT-23/sidigit-rilis.
+#
+# Polanya sama dengan bangun-eprint-sender.yml: repo ini publik sehingga Actions gratis; kode
+# sumber diambil memakai secret SIDIGIT_TOKEN (fine-grained token SIDIGIT-23, perlu akses
+# sit Contents: Read-only, sidigit-rilis Contents: Read and write).
+#
+# Tiap build diuji: cargo test, penginstal dipasang diam-diam, aplikasi dijalankan dan harus tetap
+# hidup, lalu dicopot dan dipastikan bersih.
+#
+# Rilis TIDAK ditandai "Latest" agar tidak menggeser rilis SIDIGIT-OMR.
+#
+# Jalankan:  gh workflow run bangun-sit.yml -R sidigit-build/bangun -f ref=main
+#   terbit:  gh workflow run bangun-sit.yml -R sidigit-build/bangun -f ref=sit-v1.0.0 -f terbitkan=true
+name: Bangun & uji SIT
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Cabang atau tag di sit (rilis: sit-v1.0.0)"
+        required: true
+        default: main
+      terbitkan:
+        description: "Terbitkan ke Releases sidigit-rilis (ref harus berupa tag)"
+        type: boolean
+        default: false
+
+permissions: { contents: read }
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults: { run: { working-directory: aplikasi } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: SIDIGIT-23/sit, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: aplikasi/src-tauri }
+      - run: npm ci
+      - name: cargo test
+        working-directory: aplikasi/src-tauri
+        run: cargo test --locked
+      - name: Bangun penginstal NSIS
+        run: npx tauri build --bundles nsis
+
+      - name: Pasang, jalankan, copot
+        shell: powershell
+        run: |
+          $setup = (Get-ChildItem src-tauri\target\release\bundle\nsis\*-setup.exe | Select-Object -First 1).FullName
+          Write-Host "Penginstal: $setup ($([math]::Round((Get-Item $setup).Length / 1MB, 1)) MB)"
+          $p = Start-Process $setup -ArgumentList "/S" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Penginstal keluar dengan kode $($p.ExitCode)" }
+          $dir = Join-Path $env:LOCALAPPDATA "SIT"
+          $exe = Get-ChildItem $dir -Filter *.exe | Where-Object { $_.Name -notlike "uninstall*" } | Select-Object -First 1
+          if (-not $exe) { Get-ChildItem $dir -Recurse | Format-Table FullName; throw "Program SIT tidak terpasang di $dir" }
+          Write-Host "Terpasang: $($exe.FullName)"
+          if (-not (Test-Path (Join-Path $dir "templat\surat-dasar.docx"))) { throw "Template surat tidak ikut terpasang." }
+          $pintasan = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter "SIT*.lnk"
+          if (-not $pintasan) { throw "Pintasan Start Menu tidak dibuat." }
+          Write-Host "Pintasan: $($pintasan.FullName -join ', ')"
+
+          $app = Start-Process $exe.FullName -PassThru
+          Start-Sleep -Seconds 10
+          if ($app.HasExited) { throw "SIT tertutup sendiri dengan kode $($app.ExitCode)" }
+          Write-Host "LULUS: SIT berjalan (PID $($app.Id))."
+          Stop-Process -Id $app.Id -Force
+          Start-Sleep -Seconds 2
+
+          $p = Start-Process (Join-Path $dir "uninstall.exe") -ArgumentList "/S" -Wait -PassThru
+          for ($i = 0; $i -lt 20 -and (Test-Path $exe.FullName); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path $exe.FullName) { throw "Program masih ada setelah dicopot." }
+          Write-Host "LULUS: SIT tercopot."
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sit-windows-x64
+          path: aplikasi/src-tauri/target/release/bundle/nsis/*-setup.exe
+
+  macos:
+    runs-on: macos-15-intel  # antrean arm64 sering penuh; biner universal tetap dibangun
+    timeout-minutes: 60
+    defaults: { run: { working-directory: aplikasi } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: SIDIGIT-23/sit, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: aplikasi/src-tauri }
+      - run: npm ci
+      - name: cargo test
+        working-directory: aplikasi/src-tauri
+        run: cargo test --locked
+      - name: Bangun DMG universal
+        run: npx tauri build --target universal-apple-darwin --bundles dmg
+      - name: Pasang dari DMG, jalankan
+        run: |
+          set -eu
+          DMG=$(ls src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg | head -1)
+          echo "DMG: $DMG ($(du -h "$DMG" | cut -f1))"
+          MNT=$(hdiutil attach -nobrowse -readonly "$DMG" | awk -F'\t' '/\/Volumes\//{print $NF}')
+          cp -R "$MNT/SIT.app" "$RUNNER_TEMP/"
+          hdiutil detach "$MNT" -quiet
+          lipo -archs "$RUNNER_TEMP/SIT.app/Contents/MacOS/sit"
+          "$RUNNER_TEMP/SIT.app/Contents/MacOS/sit" & PID=$!
+          sleep 10
+          kill -0 $PID || { echo "SIT tertutup sendiri"; exit 1; }
+          echo "LULUS: SIT berjalan (PID $PID)."
+          kill $PID
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sit-macos-universal
+          path: aplikasi/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+
+  release:
+    if: ${{ inputs.terbitkan }}
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.ref }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: artifacts, pattern: "sit-*" }
+      - uses: actions/checkout@v4
+        with: { repository: SIDIGIT-23/sit, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}", path: src }
+      - name: Catatan rilis dari pesan tag
+        working-directory: src
+        run: |
+          case "$TAG" in sit-v*) ;; *) echo "ref '$TAG' bukan tag sit-vX.Y.Z"; exit 1 ;; esac
+          git fetch --force --depth=1 origin "+refs/tags/$TAG:refs/tags/$TAG"
+          git for-each-ref "refs/tags/$TAG" --format='%(contents)' | sed '/-----BEGIN PGP/,$d' > ../catatan.txt
+          cat ../catatan.txt
+      - name: Checksum SHA-256
+        run: |
+          cd artifacts
+          find . -type f \( -name '*-setup.exe' -o -name '*.dmg' \) -exec sha256sum {} + | sed 's#  \./[^/]*/#  #' > SHA256SUMS-sit.txt
+          cat SHA256SUMS-sit.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          repository: SIDIGIT-23/sidigit-rilis
+          token: ${{ secrets.SIDIGIT_TOKEN }}
+          tag_name: ${{ inputs.ref }}
+          target_commitish: main
+          name: SIT ${{ inputs.ref }}
+          body_path: catatan.txt
+          make_latest: "false"
+          fail_on_unmatched_files: true
+          files: |
+            artifacts/SHA256SUMS-sit.txt
+            artifacts/**/*-setup.exe
+            artifacts/**/*.dmg
