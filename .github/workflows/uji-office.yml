@@ -1,5 +1,5 @@
-# Uji SIDIGIT 1.0.0: tes seluruh SIDIGIT dan SIDIGIT-PDF, serta bangun dan uji SIDIGIT Word di
-# Windows. Tidak menerbitkan dan tidak mengunggah apa pun: hasil bangun hilang bersama runner.
+# Uji SIDIGIT 1.0.0: tes seluruh SIDIGIT dan SIDIGIT-PDF, serta bangun dan uji SIDIGIT Word dan
+# Slide di Windows. Tidak menerbitkan dan tidak mengunggah apa pun: hasil bangun hilang bersama runner.
 #
 # Jalankan:  gh workflow run uji-office.yml -R sidigit-build/bangun -f ref=<cabang>
 name: Uji SIDIGIT Office
@@ -14,8 +14,12 @@ on:
         description: "Tes SIDIGIT dan SIDIGIT-PDF"
         type: boolean
         default: true
-      dokumen:
-        description: "Bangun dan uji SIDIGIT Word"
+      office:
+        description: "Bangun dan uji program Office"
+        type: boolean
+        default: true
+      hulu:
+        description: "Tes bawaan hulu di atas tambalan kita"
         type: boolean
         default: true
 
@@ -50,36 +54,68 @@ jobs:
           grep -E '^error|^ +--> |^test .*FAILED|^test result|panicked at|^ +(left|right):|Running|has overflowed' "$RUNNER_TEMP/tes.log" | grep -v 'warning' | tail -300 || true
           exit $kode
 
-  dokumen:
-    name: SIDIGIT Word di Windows
-    if: ${{ inputs.dokumen }}
+  hulu:
+    name: Tes bawaan ${{ matrix.app }}
+    if: ${{ inputs.hulu }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: { app: [wordcraft, deckcraft] }
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false, path: src }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Tes
+        env: { CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0" }
+        run: |
+          a=${{ matrix.app }}; k="$RUNNER_TEMP/office"; kode=0
+          sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev > /dev/null
+          bash src/office/siapkan.sh $a "$k"
+          cd "$k/$a"
+          CRAFT_I18N_DIR="$k/i18n" CRAFT_I18N_REQUIRED=1 cargo test --locked --no-fail-fast -p $a-engine -p $a-ui-egui -p $a > "$RUNNER_TEMP/tes.log" 2>&1 || kode=$?
+          grep -E '^error|^ +--> |^ +(= note|\|.*(expected|not found|unused))|^test .*FAILED|^test result|panicked at|^ +(left|right):|Running|has overflowed' "$RUNNER_TEMP/tes.log" | tail -300 || true
+          exit $kode
+
+  office:
+    name: SIDIGIT ${{ matrix.nama }} di Windows
+    if: ${{ inputs.office }}
     runs-on: windows-latest
     timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nama: Word, app: wordcraft, biner: sidigit-word, ekstensi: docx }
+          - { nama: Slide, app: deckcraft, biner: sidigit-slide, ekstensi: pptx }
+    env: { APP: "${{ matrix.app }}", NAMA: "${{ matrix.nama }}", BINER: "${{ matrix.biner }}", EKSTENSI: "${{ matrix.ekstensi }}" }
     steps:
       # Berkas tambalan harus tetap berakhiran LF.
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false, path: src }
       - uses: dtolnay/rust-toolchain@stable
-      # Dibangun ulang hanya bila folder office berubah; pemasang memakai hasil yang sama.
+      # Dibangun ulang hanya bila bahannya berubah; pemasang memakai hasil yang sama.
       - id: simpanan
         uses: actions/cache/restore@v4
-        with: { path: office-bin, key: "office-word-windows-${{ hashFiles('src/office/**') }}" }
+        with: { path: office-bin, key: "office-${{ matrix.app }}-windows-${{ hashFiles('src/office/*.sh', 'src/office/katalog.py', 'src/office/ikon/**', 'src/office/i18n/**', format('src/office/{0}.patch', matrix.app)) }}" }
       - name: Bangun
         if: ${{ steps.simpanan.outputs.cache-hit != 'true' }}
         shell: bash
-        env: { PYTHONUTF8: "1", WORDCRAFT_REQUIRE_WINRES: "1", RUSTFLAGS: "-C target-feature=+crt-static", CARGO_PROFILE_RELEASE_LTO: "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16" }
+        env: { PYTHONUTF8: "1", WORDCRAFT_REQUIRE_WINRES: "1", DECKCRAFT_REQUIRE_WINRES: "1", RUSTFLAGS: "-C target-feature=+crt-static", CARGO_PROFILE_RELEASE_LTO: "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16" }
         run: |
           k="$(cygpath -u "$RUNNER_TEMP")/office"; t=x86_64-pc-windows-msvc; kode=0
-          { bash src/office/bangun.sh "$k" office-bin $t wordcraft && cd "$k/wordcraft" && cargo build --release --locked -p wordcraft-cli --target $t; } > "$RUNNER_TEMP/bangun.log" 2>&1 || kode=$?
-          grep -E '^error|^ +--> |^ +(= note|\|.*(expected|not found|unused))|Finished|^warning: wordcraft|^siap|teks$|patch' "$RUNNER_TEMP/bangun.log" | tail -80 || true
+          # Alat baris perintahnya hanya untuk menguji, tidak ikut dipasang.
+          { bash src/office/bangun.sh "$k" office-bin $t $APP && cd "$k/$APP" && CRAFT_I18N_DIR="$(cygpath -w "$k/i18n")" cargo build --release --locked -p $APP-cli --target $t; } > "$RUNNER_TEMP/bangun.log" 2>&1 || kode=$?
+          grep -E '^error|^ +--> |^ +(= note|\|.*(expected|not found|unused))|Finished|^warning: (wordcraft|deckcraft)|^siap|teks$|patch' "$RUNNER_TEMP/bangun.log" | tail -80 || true
           [ $kode = 0 ] || exit $kode
-          mkdir -p "$GITHUB_WORKSPACE/office-bin/uji"; cp "$k/wordcraft/target/$t/release/wordcraft-cli.exe" "$GITHUB_WORKSPACE/office-bin/uji/"
+          mkdir -p "$GITHUB_WORKSPACE/office-bin/uji"; cp "$k/$APP/target/$t/release/$APP-cli.exe" "$GITHUB_WORKSPACE/office-bin/uji/"
           ls -l "$GITHUB_WORKSPACE/office-bin"
       - uses: actions/cache/save@v4
         if: ${{ steps.simpanan.outputs.cache-hit != 'true' }}
         with: { path: office-bin, key: "${{ steps.simpanan.outputs.cache-primary-key }}" }
       - name: Uji simpan
+        if: ${{ matrix.app == 'wordcraft' }}
         shell: pwsh
         run: |
           $cli = "$env:GITHUB_WORKSPACE\office-bin\uji\wordcraft-cli.exe"
@@ -111,11 +147,11 @@ jobs:
         if: ${{ !cancelled() }}
         shell: pwsh
         run: |
-          $exe = "$env:GITHUB_WORKSPACE\office-bin\sidigit-word.exe"
+          $exe = "$env:GITHUB_WORKSPACE\office-bin\$env:BINER.exe"; $cli = "$env:GITHUB_WORKSPACE\office-bin\uji\$env:APP-cli.exe"
           if (-not (Test-Path $exe)) { throw "program tidak ada" }
           # Dibuka dengan sebuah berkas, seperti lewat "Buka dengan".
-          $f = "$env:RUNNER_TEMP\Surat uji.docx"
-          & "$env:GITHUB_WORKSPACE\office-bin\uji\wordcraft-cli.exe" run --template sample --save $f | Out-Null
+          $f = "$env:RUNNER_TEMP\Berkas uji.$env:EKSTENSI"
+          if ($env:APP -eq "wordcraft") { & $cli run --template sample --save $f | Out-Null } else { & $cli run --sample --save $f | Out-Null }
           $p = Start-Process $exe -ArgumentList "`"$f`"" -PassThru
           $luar = @(); $judul = ""
           1..60 | ForEach-Object {
@@ -124,13 +160,13 @@ jobs:
             $luar += Get-NetTCPConnection -OwningProcess $p.Id -ErrorAction SilentlyContinue | Where-Object { $_.RemoteAddress -notin "127.0.0.1", "::1", "0.0.0.0", "::" }
           }
           Write-Host "judul: $judul"; Write-Host "memori: $([int]($p.WorkingSet64 / 1MB)) MB"
-          Get-ChildItem "$env:APPDATA\SIDIGIT-Office\Word" -ErrorAction SilentlyContinue | ForEach-Object Name
+          Get-ChildItem "$env:APPDATA\SIDIGIT-Office\$env:NAMA" -ErrorAction SilentlyContinue | ForEach-Object Name
           $gagal = @()
           if ($p.HasExited) { $gagal += "berhenti sendiri, kode $($p.ExitCode)" }
-          if ($judul -notmatch "SIDIGIT Word") { $gagal += "judul jendela" }
-          if ($judul -notmatch "Surat uji") { $gagal += "berkas dari argumen tidak terbuka" }
+          if ($judul -notmatch "SIDIGIT $env:NAMA") { $gagal += "judul jendela" }
+          if ($judul -notmatch "Berkas uji") { $gagal += "berkas dari argumen tidak terbuka" }
           if ($luar) { $gagal += "ada koneksi keluar: $(($luar.RemoteAddress | Select-Object -Unique) -join ', ')" }
-          if (Test-Path "$env:APPDATA\WordCraft") { $gagal += "folder data WordCraft asli dibuat" }
+          if (Test-Path "$env:APPDATA\$env:APP") { $gagal += "folder data hulu dibuat" }
           if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           if ($gagal) { throw ($gagal -join "; ") }
           Write-Host "LULUS  jendela terbuka, tanpa koneksi keluar, folder data terpisah"
