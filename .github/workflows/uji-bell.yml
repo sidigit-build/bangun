@@ -36,7 +36,7 @@ jobs:
           # Log ini publik: cuplikan kode dari kompilator tidak ditampilkan.
           cargo test --no-fail-fast -p bel-core -p agen-core -p sidigit-bel *> "$env:RUNNER_TEMP\tes.log"
           $kode = $LASTEXITCODE
-          Select-String -Path "$env:RUNNER_TEMP\tes.log" -Pattern '^error', '^\s+--> ', '^test ', '^test result', 'panicked at', 'terlalu lama', '^\s+(left|right):', 'Running' | ForEach-Object Line
+          Select-String -Path "$env:RUNNER_TEMP\tes.log" -Pattern '^error', '^\s+--> ', '^test ', '^test result', 'didn.t exit', 'panicked at', 'terlalu lama', '^\s+(left|right):', 'Running' | ForEach-Object Line
           # Program tes yang mati mendadak tidak menyebut tesnya: jalankan satu per satu.
           $exe = Select-String -Path "$env:RUNNER_TEMP\tes.log" -Pattern 'Running unittests src.lib.rs \((.*sidigit.bel.*\.exe)\)' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -Last 1
           if ($kode -ne 0 -and $exe) {
