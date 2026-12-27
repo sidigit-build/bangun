@@ -136,17 +136,20 @@ jobs:
             $sidik = (Get-FileHash $f).Hash
             & $cli run --file $f --cmd caret.docEnd --cmd 'text.insert={"text":"Tambahan SIDIGIT"}' --save $f 2>&1 | Select-Object -Last 3 | Out-Host
             Cek "$tempat`: berkas lama berhasil ditimpa" ((Get-FileHash $f).Hash -ne $sidik)
-            $isi = & $cli run --file $f --print 2>&1 | Out-String
-            Cek "$tempat`: isi baru terbaca lagi" ($isi -match "Tambahan SIDIGIT")
+            # Dibaca program lain, bukan program yang menulisnya.
+            python -c "import sys, docx; d = docx.Document(sys.argv[1]); t = [p.text for p in d.paragraphs]; print(len(t), 'paragraf'); sys.exit(0 if any('Tambahan SIDIGIT' in x for x in t) else 1)" $f
+            Cek "$tempat`: isi baru terbaca oleh program lain" ($LASTEXITCODE -eq 0)
             $s = Get-ChildItem $cad -ErrorAction SilentlyContinue | Where-Object Name -like "*$([IO.Path]::GetFileName($f))"
             Cek "$tempat`: salinan berkas lama ada dan sama" ($s -and (Get-FileHash $s[0].FullName).Hash -eq $sidik)
           }
+          pip install --quiet python-docx
           Uji "Documents" ([Environment]::GetFolderPath("MyDocuments"))
           Uji "Desktop" ([Environment]::GetFolderPath("Desktop"))
           Uji "OneDrive" "$env:USERPROFILE\OneDrive\Dokumen Sekolah"
           New-Item -ItemType Directory -Force C:\bagi | Out-Null
-          New-SmbShare -Name bagi -Path C:\bagi -FullAccess Everyone -ErrorAction SilentlyContinue | Out-Null
-          Uji "Folder jaringan" "\\localhost\bagi"
+          Start-Service LanmanServer -ErrorAction SilentlyContinue
+          net share bagi=C:\bagi /grant:everyone,full | Out-Host
+          Uji "Folder jaringan" "\\localhost\bagi\Sekolah"
           if ($gagal) { throw "Tidak lulus: $($gagal -join '; ')" }
       - name: Uji jendela dan jaringan
         if: ${{ !cancelled() }}
