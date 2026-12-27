@@ -11,6 +11,10 @@ on:
       ref:
         description: "Cabang atau tag di sidigit-omr"
         required: true
+      cepat:
+        description: "Bangun cepat, tanpa optimasi penuh"
+        type: boolean
+        default: true
       tes:
         description: "Tes mesinnya"
         type: boolean
@@ -73,6 +77,10 @@ jobs:
       - name: Bangun
         shell: pwsh
         run: |
+          if ("${{ inputs.cepat }}" -eq "true") {
+            $env:CARGO_PROFILE_RELEASE_LTO = "off"; $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "64"; $env:CARGO_PROFILE_RELEASE_OPT_LEVEL = "1"
+            (Get-Content installer\windows\SIDIGIT-OMR.iss) -replace 'Compression=lzma2/max', 'Compression=lzma2/fast' | Set-Content installer\windows\SIDIGIT-OMR.iss
+          }
           pwsh -File scripts\build-windows.ps1 *> "$env:RUNNER_TEMP\bangun.log"
           $kode = $LASTEXITCODE
           Select-String -Path "$env:RUNNER_TEMP\bangun.log" -Pattern '^error', '^\s+--> ', 'Finished', 'Installer:', 'Error on line', 'Compile aborted', 'Inno Setup' | ForEach-Object Line
@@ -99,10 +107,11 @@ jobs:
           function Mesin { @(Get-CimInstance Win32_Process -Filter "Name='sidigit-bel.exe'" | Where-Object { $_.CommandLine -match '--mesin' }) }
           function Pengawas { @(Get-CimInstance Win32_Process -Filter "Name='sidigit-bel.exe'" | Where-Object { $_.CommandLine -match '--jaga' }) }
           function Tunggu($d, [scriptblock]$f) { $s = Get-Date; while (-not (& $f)) { if (((Get-Date) - $s).TotalSeconds -gt $d) { return $false }; Start-Sleep -Milliseconds 300 }; $true }
-          function Pasang($log) { $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=$env:RUNNER_TEMP\$log" -PassThru
+          function Pasang($log, $lagi = "/CURRENTUSER") { $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", $lagi, "/LOG=$env:RUNNER_TEMP\$log" -PassThru
             $null = $p.Handle
             # Bukan -Wait: itu ikut menunggu mesin bel yang dinyalakan pemasang.
             if (-not $p.WaitForExit(180000)) { Get-Content "$env:RUNNER_TEMP\$log" -Tail 15 | Out-Host; $p.Kill($true); return 999 }
+            if ($p.ExitCode -ne 0) { Write-Host "== $log kode $($p.ExitCode)"; Get-Content "$env:RUNNER_TEMP\$log" | Select-Object -Skip 12 | Where-Object { $_ -notmatch 'Dest filename|Time stamp|Non-default|Installing the file|Successfully installed' } | Select-Object -Last 45 | Out-Host }
             $p.ExitCode }
           function Bel {
             Get-ChildItem "$data\bel-riwayat\*.jsonl" -ErrorAction SilentlyContinue | Get-Content | ForEach-Object { $_ | ConvertFrom-Json }
@@ -161,7 +170,8 @@ jobs:
           # 6. Pembaruan yang gagal: satu berkas sengaja dikunci
           $lama = (Mesin)[0].ProcessId
           $kunci = [IO.File]::Open("$app\sidigit-omr-cli.exe", "Open", "Read", "None")
-          $k = Pasang "3.log"
+          # Restart Manager akan menutup proses yang memegang berkas, yaitu skrip ini sendiri.
+          $k = Pasang "3.log" "/NOCLOSEAPPLICATIONS"
           $kunci.Close()
           Cek "pemasangan yang terhalang melapor gagal (kode $k)" ($k -ne 0)
           Cek "bel menyala lagi sesudah pemasangan gagal" (Tunggu 30 { $x = Mesin; $x.Count -eq 1 -and $x[0].ProcessId -ne $lama })
