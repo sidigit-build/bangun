@@ -28,7 +28,7 @@ env:
 
 jobs:
   test:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -68,9 +68,19 @@ jobs:
 
   windows:
     runs-on: windows-latest
+    env: { SIDIGIT_OFFICE_DIR: "${{ github.workspace }}\\office-bin" }
     steps:
+      # Sama dengan uji-office, supaya kunci simpanannya cocok.
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.tag }}", token: "${{ secrets.SIDIGIT_TOKEN }}" }
+      # SIDIGIT Office dari hasil uji-office.yml yang sudah lulus; tanpa itu rilis berhenti.
+      - uses: actions/cache/restore@v4
+        with: { path: office-bin, fail-on-cache-miss: true, key: "office-wordcraft-windows-${{ hashFiles('office/*.sh', 'office/katalog.py', 'office/ikon/**', 'office/i18n/**', 'office/wordcraft.patch') }}" }
+      - uses: actions/cache/restore@v4
+        with: { path: office-bin, fail-on-cache-miss: true, key: "office-deckcraft-windows-${{ hashFiles('office/*.sh', 'office/katalog.py', 'office/ikon/**', 'office/i18n/**', 'office/deckcraft.patch') }}" }
+      - uses: actions/cache/restore@v4
+        with: { path: office-bin, fail-on-cache-miss: true, key: "office-gridcraft-windows-${{ hashFiles('office/*.sh', 'office/katalog.py', 'office/ikon/**', 'office/i18n/**', 'office/gridcraft.patch') }}" }
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: "x86_64-pc-windows-msvc" }
       - uses: Swatinem/rust-cache@v2

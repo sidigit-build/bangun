@@ -1,0 +1,57 @@
+# Biner macOS (belum ditandatangani) untuk dirakit, ditandatangani, dan dinotarisasi di Mac
+# pengembang. Hasilnya dititipkan di draf rilis SIDIGIT-23/sidigit-rilis, bukan di artefak publik.
+name: Bahan macOS SIDIGIT
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: "Cabang atau tag sidigit-omr", required: true }
+      draf: { description: "Nama draf rilis penampung (sudah dibuat)", required: true }
+      bagian: { description: "Daftar JSON", default: '["sidigit","wordcraft","deckcraft","gridcraft"]' }
+
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+
+jobs:
+  bangun:
+    name: ${{ matrix.bagian }} ${{ matrix.target }}
+    runs-on: macos-15-intel
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        bagian: ${{ fromJSON(inputs.bagian) }}
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    env: { MACOSX_DEPLOYMENT_TARGET: "11.0", CARGO_TERM_COLOR: never }
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "${{ matrix.target }}" }
+      - id: simpan
+        if: matrix.bagian != 'sidigit'
+        uses: actions/cache/restore@v4
+        with: { path: hasil, key: "office-${{ matrix.bagian }}-${{ matrix.target }}-${{ hashFiles('office/*.sh', 'office/katalog.py', 'office/ikon/**', 'office/i18n/**', format('office/{0}.patch', matrix.bagian)) }}" }
+      - name: Bangun
+        if: steps.simpan.outputs.cache-hit != 'true'
+        run: |
+          # Log ini publik: keluaran kompilator tidak ditampilkan utuh.
+          kode=0; mkdir -p hasil
+          if [ "${{ matrix.bagian }}" = sidigit ]; then
+            cargo build --release --locked -p omr-desktop -p sidigit-bel --target ${{ matrix.target }} > "$RUNNER_TEMP/b.log" 2>&1 || kode=$?
+            for b in sidigit-omr sidigit-omr-cli sidigit-mcp sidigit-bel; do cp "target/${{ matrix.target }}/release/$b" hasil/ || kode=1; done
+          else
+            bash office/bangun.sh "$RUNNER_TEMP/office" hasil ${{ matrix.target }} ${{ matrix.bagian }} > "$RUNNER_TEMP/b.log" 2>&1 || kode=$?
+          fi
+          grep -E '^error|^ +--> |Finished' "$RUNNER_TEMP/b.log" | tail -40 || true
+          if [ $kode != 0 ] && [ "${{ matrix.bagian }}" != sidigit ]; then tail -30 "$RUNNER_TEMP/b.log"; fi
+          ls -l hasil; exit $kode
+      - if: matrix.bagian != 'sidigit' && steps.simpan.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: hasil, key: "${{ steps.simpan.outputs.cache-primary-key }}" }
+      - name: Titipkan di draf
+        env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}" }
+        run: |
+          n="bahan-${{ matrix.bagian }}-${{ matrix.target }}.tar.gz"
+          tar -C hasil -czf "$n" .
+          for i in 1 2 3; do gh release upload "${{ inputs.draf }}" "$n" -R SIDIGIT-23/sidigit-rilis --clobber && exit 0; sleep 20; done; exit 1
