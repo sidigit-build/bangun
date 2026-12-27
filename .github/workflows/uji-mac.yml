@@ -1,0 +1,98 @@
+# Memasang dmg yang sudah disahkan Apple di Mac bersih, memeriksa "Buka dengan", lalu membuka berkas
+# Word, PowerPoint, dan Excel dan memotret layarnya. Gambar hanya dititipkan di draf rilis.
+name: Uji pemasang Mac
+on:
+  workflow_dispatch:
+    inputs:
+      draf: { description: "Draf rilis berisi dmg", required: true }
+      versi: { description: "Versi", required: true }
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+jobs:
+  mac:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-15-intel] } }
+    env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}", R: SIDIGIT-23/sidigit-rilis, V: "${{ inputs.versi }}" }
+    steps:
+      - name: Pasang dari dmg
+        run: |
+          gh release download "${{ inputs.draf }}" -R "$R" -p "*-macos-universal.dmg"
+          d="SIDIGIT-OMR-$V-macos-universal.dmg"
+          xattr -w com.apple.quarantine "0081;0;Safari;" "$d"
+          spctl --assess --type open --context context:primary-signature -v "$d"
+          xcrun stapler validate "$d" | tail -1
+          hdiutil attach "$d" -nobrowse -mountpoint /tmp/m >/dev/null
+          ditto /tmp/m/SIDIGIT-OMR.app /Applications/SIDIGIT-OMR.app; hdiutil detach /tmp/m >/dev/null
+          codesign --verify --deep --strict /Applications/SIDIGIT-OMR.app
+          spctl --assess --type execute -v /Applications/SIDIGIT-OMR.app
+          xattr -dr com.apple.quarantine /Applications/SIDIGIT-OMR.app || true
+      - name: Berkas uji
+        run: |
+          python3 -m venv v && v/bin/pip -q install python-docx python-pptx openpyxl
+          mkdir -p uji gambar; v/bin/python - <<'P'
+          import docx, pptx, openpyxl
+          from openpyxl.chart import BarChart, Reference
+          d = docx.Document(); d.add_heading("Laporan Kegiatan Sekolah", 1)
+          d.add_paragraph("Paragraf pertama berisi teks biasa, ").add_run("tebal").bold = True
+          for x in ("Butir satu", "Butir dua"): d.add_paragraph(x, style="List Bullet")
+          t = d.add_table(3, 3, style="Table Grid")
+          for i, r in enumerate(t.rows):
+              for j, c in enumerate(r.cells): c.text = f"Sel {i+1}.{j+1}"
+          d.save("uji/laporan.docx")
+          p = pptx.Presentation(); s = p.slides.add_slide(p.slide_layouts[0])
+          s.shapes.title.text = "Rapat Guru"; s.placeholders[1].text = "Semester Genap"
+          s = p.slides.add_slide(p.slide_layouts[1]); s.shapes.title.text = "Agenda"; s.placeholders[1].text = "Pembukaan\nJadwal\nPenutup"
+          p.save("uji/rapat.pptx")
+          w = openpyxl.Workbook(); a = w.active; a.title = "Nilai"
+          for r in (["Nama", "Tugas", "Ujian", "Rata-rata"], ["Murid A", 80, 90, "=AVERAGE(B2:C2)"], ["Murid B", 70, 75, "=AVERAGE(B3:C3)"]): a.append(r)
+          c = BarChart(); c.add_data(Reference(a, min_col=2, max_col=3, min_row=1, max_row=3), titles_from_data=True); a.add_chart(c, "F2")
+          w.save("uji/nilai.xlsx")
+          P
+      - name: Buka dengan
+        run: |
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f -R /Applications/SIDIGIT-OMR.app
+          sleep 5
+          cat > b.swift <<'S'
+          import AppKit
+          var gagal = false
+          for (f, n) in [("laporan.docx", "SIDIGIT Word"), ("rapat.pptx", "SIDIGIT Slide"), ("nilai.xlsx", "SIDIGIT Cell")] {
+            let u = URL(fileURLWithPath: "uji/" + f)
+            let ada = NSWorkspace.shared.urlsForApplications(toOpen: u).contains { $0.lastPathComponent == n + ".app" }
+            print(ada ? "LULUS" : "GAGAL", n, "muncul di Buka dengan untuk", f); if !ada { gagal = true }
+          }
+          exit(gagal ? 1 : 0)
+          S
+          swift b.swift
+      - name: Buka, ketik, simpan, potret
+        run: |
+          H=/Applications/SIDIGIT-OMR.app/Contents/Helpers; kode=0
+          uji() { # nama app, biner, berkas
+            open -a "$H/$1.app" "uji/$3"; sleep 40
+            pgrep -x "$2" >/dev/null && echo "LULUS $1 hidup" || { echo "GAGAL $1 mati"; kode=1; }
+            screencapture -x "gambar/${{ matrix.os }}-$2.png"
+            lama=$(shasum "uji/$3")
+            osascript -e "tell application \"System Events\" to tell process \"$2\" to set frontmost to true" -e 'delay 2' -e 'tell application "System Events" to keystroke "UJIKETIK"' -e 'delay 2' -e 'tell application "System Events" to key code 36' -e 'delay 1' -e 'tell application "System Events" to keystroke "s" using command down' || echo "INFO ketikan tidak diizinkan di server"
+            sleep 12; screencapture -x "gambar/${{ matrix.os }}-$2-simpan.png"
+            [ "$lama" != "$(shasum "uji/$3")" ] && echo "INFO $1 menyimpan perubahan" || echo "INFO $1 tidak menulis berkas"
+            if unzip -p "uji/$3" | tr -d '\n' | grep -aq UJIKETIK; then echo "LULUS $1 ketikan tersimpan"; else echo "INFO $1 ketikan tidak ditemukan"; fi
+            pkill -x "$2" || true; sleep 3
+          }
+          uji "SIDIGIT Word" sidigit-word laporan.docx
+          uji "SIDIGIT Slide" sidigit-slide rapat.pptx
+          uji "SIDIGIT Cell" sidigit-cell nilai.xlsx
+          open /Applications/SIDIGIT-OMR.app; sleep 30
+          pgrep -x SIDIGIT-OMR >/dev/null && echo "LULUS SIDIGIT hidup" || { echo "GAGAL SIDIGIT mati"; kode=1; }
+          screencapture -x "gambar/${{ matrix.os }}-sidigit.png"
+          v/bin/python - <<'P' || kode=1
+          import docx, pptx, openpyxl
+          t = " ".join(p.text for p in docx.Document("uji/laporan.docx").paragraphs); assert "Laporan Kegiatan" in t.replace("UJIKETIK", "") and "Butir dua" in t
+          assert len(pptx.Presentation("uji/rapat.pptx").slides) == 2
+          a = openpyxl.load_workbook("uji/nilai.xlsx")["Nilai"]; assert a["D3"].value == "=AVERAGE(B3:C3)", a["D3"].value
+          print("LULUS ketiga berkas masih terbaca dan isinya utuh")
+          P
+          exit $kode
+      - if: always()
+        run: |
+          [ -d gambar ] && tar -czf "layar-${{ matrix.os }}.tar.gz" gambar uji && gh release upload "${{ inputs.draf }}" "layar-${{ matrix.os }}.tar.gz" -R "$R" --clobber
