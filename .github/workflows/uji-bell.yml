@@ -157,7 +157,10 @@ jobs:
           # 5. Pembaruan selagi mesin berjalan
           $sidik = (Get-FileHash "$data\bel.json").Hash
           $lama = (Mesin)[0].ProcessId
-          $waktu = (Get-Item $bel).CreationTimeUtc
+          $k = Pasang "2a.log"
+          Cek "pemasang menolak selagi jendela SIDIGIT terbuka (kode $k)" ($k -ne 0)
+          Cek "bel tidak dihentikan oleh pemasang yang menolak" ((Mesin).Count -eq 1 -and (Mesin)[0].ProcessId -eq $lama)
+          Stop-Process -Id $jendela.Id -Force; Start-Sleep 1
           Cek "pembaruan selesai selagi bel berjalan" ((Pasang "2.log") -eq 0)
           Cek "pembaruan tidak menunda berkas sampai komputer dinyalakan ulang" (-not (Select-String -Path "$env:RUNNER_TEMP\2.log" -Pattern "Need to restart Windows\? Yes", "will be replaced after restart" -Quiet))
           Cek "mesin menyala lagi sesudah pembaruan" (Tunggu 30 { $x = Mesin; $x.Count -eq 1 -and $x[0].ProcessId -ne $lama })
@@ -165,7 +168,6 @@ jobs:
           Cek "penanda pemasangan dihapus" (-not (Test-Path "$data\bel-mesin\dipasang"))
           $m = (Kini) + 2; Jadwal @($m)
           Cek "bel sesudah pembaruan tercatat" (Tunggu 200 { @(Bel | Where-Object { $_.isi.Bel.menit -eq $m }).Count -ge 1 })
-          Get-Process SIDIGIT-OMR -ErrorAction SilentlyContinue | Stop-Process -Force
 
           # 6. Pembaruan yang gagal: satu berkas sengaja dikunci
           $lama = (Mesin)[0].ProcessId
