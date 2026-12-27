@@ -45,7 +45,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
       - uses: Swatinem/rust-cache@v2
-      - run: bash scripts/build-macos-universal.sh
+      # Pemasang yang sudah ditandatangani dan dinotarisasi di Mac pengembang dititipkan di draf
+      # rilis "bahan-<tag>". Tanpa draf itu, dibangun di sini tanpa tanda tangan Developer ID.
+      - name: Pemasang macOS
+        env:
+          GH_TOKEN: ${{ secrets.SIDIGIT_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          mkdir -p dist/macos
+          if gh release download "bahan-$TAG" -R SIDIGIT-23/sidigit-rilis -D dist/macos; then
+            spctl -a -t open --context context:primary-signature -v dist/macos/*.dmg
+            xcrun stapler validate dist/macos/*.dmg
+          else
+            bash scripts/build-macos-universal.sh
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: sidigit-omr-macos-universal
