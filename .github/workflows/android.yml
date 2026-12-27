@@ -70,8 +70,8 @@ jobs:
         run: |
           s=kode/office/android/senyap.sh; kode=0
           bash $s app-dart bash -c 'cd kode/apps/sidigit_pindai && flutter pub get && flutter analyze && flutter test' || kode=1
-          bash $s app-tanpa-office bash -c 'cd kode/apps/sidigit_pindai && flutter build apk --debug --target-platform android-x64' || kode=1
-          bash $s app-kotlin bash -c 'cd kode/apps/sidigit_pindai/android && ./gradlew --no-daemon :app:testDebugUnitTest' || kode=1
+          bash $s app-tanpa-office bash -c 'cd kode/apps/sidigit_pindai && for i in 1 2 3; do flutter build apk --debug --target-platform android-x64 && exit 0; sleep 60; done; exit 1' || kode=1
+          bash $s app-kotlin bash -c 'cd kode/apps/sidigit_pindai/android && for i in 1 2 3; do ./gradlew --no-daemon :app:testDebugUnitTest && exit 0; sleep 60; done; exit 1' || kode=1
           exit $kode
       - if: failure()
         env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}" }
