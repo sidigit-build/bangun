@@ -1,0 +1,171 @@
+# Log dan artefak repo ini publik: keluaran kompilator, APK uji, dan gambar hanya dititipkan di draf
+# rilis SIDIGIT-23/sidigit-rilis.
+name: Android SIDIGIT-OMR
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: "Cabang atau tag sidigit-omr", required: true }
+      draf: { description: "Nama draf rilis penampung", required: true }
+      app: { description: "Program Office (JSON)", default: '["wordcraft"]' }
+      abi: { description: "ABI (JSON)", default: '["x86_64"]' }
+      tes: { description: "Tes kit dan aplikasi", type: boolean, default: true }
+      emulator: { description: "Uji di emulator", type: boolean, default: true }
+
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+env:
+  NDK: 28.2.13676358
+  FLUTTER: 3.47.1
+  CATATAN_CI: ${{ github.workspace }}/catatan
+  CATATAN_POLOS: "1"
+  CARGO_TERM_COLOR: never
+  R: SIDIGIT-23/sidigit-rilis
+
+jobs:
+  tes-kit:
+    if: inputs.tes
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false, path: kode }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Tes kit dan pemulihan
+        env: { SIDIGIT_HANYA_SIAP: "1" }
+        run: |
+          s=kode/office/android; k="$RUNNER_TEMP/kerja"
+          bash $s/senyap.sh kit-siapkan bash $s/bangun.sh "$k" "$RUNNER_TEMP/hasil" x86_64 wordcraft
+          export CRAFT_FONTS_DIR="$k/craft-fonts" CRAFT_I18N_DIR="$k/i18n"
+          m="$k/wordcraft/Cargo.toml"; kode=0
+          bash $s/senyap.sh kit-tes cargo test --manifest-path "$m" -p sidigit-android-kit || kode=1
+          bash $s/senyap.sh kit-pemulihan cargo test --manifest-path "$m" -p wordcraft-engine flushing_writes || kode=1
+          exit $kode
+      - if: failure()
+        env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}" }
+        run: gh release upload "${{ inputs.draf }}" catatan/*.log -R "$R" --clobber
+
+  aplikasi:
+    if: inputs.tes
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false, path: kode }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, flutter-version: "${{ env.FLUTTER }}", cache: true }
+      - name: Tes Dart, APK tanpa Office, tes Kotlin
+        run: |
+          s=kode/office/android/senyap.sh; kode=0
+          bash $s app-dart bash -c 'cd kode/apps/sidigit_pindai && flutter pub get && flutter analyze && flutter test' || kode=1
+          bash $s app-tanpa-office bash -c 'cd kode/apps/sidigit_pindai && flutter build apk --debug --target-platform android-x64' || kode=1
+          bash $s app-kotlin bash -c 'cd kode/apps/sidigit_pindai/android && ./gradlew --no-daemon :app:testDebugUnitTest' || kode=1
+          exit $kode
+      - if: failure()
+        env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}" }
+        run: gh release upload "${{ inputs.draf }}" catatan/*.log -R "$R" --clobber
+
+  office:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(inputs.app) }}
+        abi: ${{ fromJSON(inputs.abi) }}
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@v4
+        with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false, path: kode }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Bangun pustaka
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK" >/dev/null || true
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK"; test -d "$ANDROID_NDK_HOME"
+          cargo install cargo-ndk --locked --quiet
+          bash kode/office/android/senyap.sh "office-${{ matrix.app }}-${{ matrix.abi }}" \
+            bash kode/office/android/bangun.sh "$RUNNER_TEMP/kerja" "$GITHUB_WORKSPACE/hasil" ${{ matrix.abi }} ${{ matrix.app }}
+          ls -l "hasil/jniLibs/${{ matrix.abi }}"
+          tar -C hasil -czf "android-${{ matrix.app }}-${{ matrix.abi }}.tar.gz" .
+      - if: always()
+        env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}" }
+        run: |
+          shopt -s nullglob; f=(android-*.tar.gz catatan/*.log)
+          [ ${#f[@]} = 0 ] || gh release upload "${{ inputs.draf }}" "${f[@]}" -R "$R" --clobber
+
+  apk:
+    needs: office
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false, path: kode }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, flutter-version: "${{ env.FLUTTER }}", cache: true }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-linux-android,x86_64-linux-android" }
+      - name: APK uji (debug) dengan Office
+        env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}", ABI: "${{ join(fromJSON(inputs.abi), ' ') }}" }
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK" >/dev/null || true
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK"
+          cargo install cargo-ndk --locked --quiet
+          t=kode/apps/sidigit_pindai/android/app/src/main/jniLibsOffice; mkdir -p "$t" office unduh
+          for a in ${{ join(fromJSON(inputs.app), ' ') }}; do for b in $ABI; do
+            gh release download "${{ inputs.draf }}" -R "$R" -p "android-$a-$b.tar.gz" -D unduh && tar -C office -xzf "unduh/android-$a-$b.tar.gz"
+          done; done
+          cp -R office/jniLibs/. "$t/"
+          export ABIS="$ABI"
+          bash kode/office/android/senyap.sh apk-inti bash kode/scripts/build-android.sh
+          j=kode/apps/sidigit_pindai/android/app/src/main/jniLibs; rm -rf $j; cp -R kode/dist/android/jniLibs $j
+          p=""; for b in $ABI; do case $b in x86_64) p="$p,android-x64";; arm64-v8a) p="$p,android-arm64";; esac; done
+          P="${p#,}" bash kode/office/android/senyap.sh apk-uji bash -c 'cd kode/apps/sidigit_pindai && flutter build apk --debug --target-platform "$P"'
+          cp kode/apps/sidigit_pindai/build/app/outputs/flutter-apk/app-debug.apk sidigit-omr-uji.apk; ls -l *.apk
+          unzip -l sidigit-omr-uji.apk | grep -q libsidigit_word.so
+      - if: always()
+        env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}" }
+        run: |
+          shopt -s nullglob; f=(*.apk catatan/*.log)
+          [ ${#f[@]} = 0 ] || gh release upload "${{ inputs.draf }}" "${f[@]}" -R "$R" --clobber
+
+  emulator:
+    if: inputs.emulator
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nama: hp, api: 34, profil: pixel_6 }
+          - { nama: tablet, api: 34, profil: pixel_tablet }
+          - { nama: hp-lama, api: 26, profil: pixel }
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false, path: kode }
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}" }
+        run: gh release download "${{ inputs.draf }}" -R "$R" -p sidigit-omr-uji.apk -D uji
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          profile: ${{ matrix.profil }}
+          ram-size: 4096M
+          disk-size: 6G
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash kode/office/android/uji-emulator.sh uji/sidigit-omr-uji.apk gambar; k=$?; adb logcat -d > gambar/logcat.txt; exit $k
+      - if: always()
+        env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}" }
+        run: |
+          test -d gambar || exit 0
+          tar -czf "gambar-${{ matrix.nama }}.tar.gz" gambar
+          gh release upload "${{ inputs.draf }}" "gambar-${{ matrix.nama }}.tar.gz" -R "$R" --clobber
