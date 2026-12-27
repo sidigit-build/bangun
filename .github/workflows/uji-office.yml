@@ -63,7 +63,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       # Dibangun ulang hanya bila folder office berubah; pemasang memakai hasil yang sama.
       - id: simpanan
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with: { path: office-bin, key: "office-word-windows-${{ hashFiles('src/office/**') }}" }
       - name: Bangun
         if: ${{ steps.simpanan.outputs.cache-hit != 'true' }}
@@ -76,6 +76,9 @@ jobs:
           [ $kode = 0 ] || exit $kode
           mkdir -p "$GITHUB_WORKSPACE/office-bin/uji"; cp "$k/wordcraft/target/$t/release/wordcraft-cli.exe" "$GITHUB_WORKSPACE/office-bin/uji/"
           ls -l "$GITHUB_WORKSPACE/office-bin"
+      - uses: actions/cache/save@v4
+        if: ${{ steps.simpanan.outputs.cache-hit != 'true' }}
+        with: { path: office-bin, key: "${{ steps.simpanan.outputs.cache-primary-key }}" }
       - name: Uji simpan
         shell: pwsh
         run: |
