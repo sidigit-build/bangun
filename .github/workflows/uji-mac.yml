@@ -76,7 +76,7 @@ jobs:
             osascript -e "tell application \"System Events\" to tell process \"$2\" to set frontmost to true" -e 'delay 2' -e 'tell application "System Events" to keystroke "UJIKETIK"' -e 'delay 2' -e 'tell application "System Events" to key code 36' -e 'delay 1' -e 'tell application "System Events" to keystroke "s" using command down' || echo "INFO ketikan tidak diizinkan di server"
             sleep 12; screencapture -x "gambar/${{ matrix.os }}-$2-simpan.png"
             [ "$lama" != "$(shasum "uji/$3")" ] && echo "INFO $1 menyimpan perubahan" || echo "INFO $1 tidak menulis berkas"
-            if unzip -p "uji/$3" | tr -d '\n' | grep -aq UJIKETIK; then echo "LULUS $1 ketikan tersimpan"; else echo "INFO $1 ketikan tidak ditemukan"; fi
+            isi="$(unzip -p "uji/$3" '*.xml' | tr -d '\n\0')"; if [[ "$isi" == *UJIKETIK* ]]; then echo "LULUS $1 ketikan tersimpan"; else echo "INFO $1 ketikan tidak ditemukan"; fi
             pkill -x "$2" || true; sleep 3
           }
           uji "SIDIGIT Word" sidigit-word laporan.docx
@@ -88,8 +88,11 @@ jobs:
           v/bin/python - <<'P' || kode=1
           import docx, pptx, openpyxl
           t = " ".join(p.text for p in docx.Document("uji/laporan.docx").paragraphs); assert "Laporan Kegiatan" in t.replace("UJIKETIK", "") and "Butir dua" in t
-          assert len(pptx.Presentation("uji/rapat.pptx").slides) == 2
+          # Ketikan saat daftar slide yang aktif menambah slide baru, seperti PowerPoint.
+          t = [x.text_frame.text for s in pptx.Presentation("uji/rapat.pptx").slides for x in s.shapes if x.has_text_frame]
+          assert "Rapat Guru" in t and "Semester Genap" in t and "Pembukaan\nJadwal\nPenutup" in t, t
           a = openpyxl.load_workbook("uji/nilai.xlsx")["Nilai"]; assert a["D3"].value == "=AVERAGE(B3:C3)", a["D3"].value
+          assert a["A1"].value == "UJIKETIK" and [a[c].value for c in ("B1", "A2", "B2", "C3")] == ["Tugas", "Murid A", 80, 75], a["A1"].value
           print("LULUS ketiga berkas masih terbaca dan isinya utuh")
           P
           exit $kode
