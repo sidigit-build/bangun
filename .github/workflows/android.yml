@@ -7,7 +7,8 @@ on:
     inputs:
       ref: { description: "Cabang atau tag sidigit-omr", required: true }
       draf: { description: "Nama draf rilis penampung", required: true }
-      app: { description: "Program Office (JSON)", default: '["wordcraft"]' }
+      app: { description: "Program Office (JSON)", default: '["wordcraft","deckcraft","gridcraft"]' }
+      program: { description: "Program yang diuji di emulator (JSON)", default: '["word","slide","cell"]' }
       abi: { description: "ABI (JSON)", default: '["x86_64"]' }
       tes: { description: "Tes kit dan aplikasi", type: boolean, default: true }
       emulator: { description: "Uji di emulator", type: boolean, default: true }
@@ -24,22 +25,31 @@ env:
 
 jobs:
   tes-kit:
+    name: tes-kit ${{ matrix.app }}
     if: inputs.tes
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 200
+    strategy: { fail-fast: false, matrix: { app: "${{ fromJSON(inputs.app) }}" } }
     steps:
+      - run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
       - uses: actions/checkout@v4
         with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false, path: kode }
       - uses: dtolnay/rust-toolchain@stable
-      - name: Tes kit dan pemulihan
-        env: { SIDIGIT_HANYA_SIAP: "1" }
+      - run: sudo apt-get update -q >/dev/null && sudo apt-get install -yq mesa-vulkan-drivers libasound2-dev libxkbcommon-dev libgtk-3-dev >/dev/null
+      - name: Tes kit, program, dan pemulihan
+        env: { SIDIGIT_HANYA_SIAP: "1", APP: "${{ matrix.app }}", CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0" }
         run: |
           s=kode/office/android; k="$RUNNER_TEMP/kerja"
-          bash $s/senyap.sh kit-siapkan bash $s/bangun.sh "$k" "$RUNNER_TEMP/hasil" x86_64 wordcraft
+          bash $s/senyap.sh kit-siapkan-$APP bash $s/bangun.sh "$k" "$RUNNER_TEMP/hasil" x86_64 $APP
           export CRAFT_FONTS_DIR="$k/craft-fonts" CRAFT_I18N_DIR="$k/i18n"
-          m="$k/wordcraft/Cargo.toml"; kode=0
-          bash $s/senyap.sh kit-tes cargo test --manifest-path "$m" -p sidigit-android-kit || kode=1
-          bash $s/senyap.sh kit-pemulihan cargo test --manifest-path "$m" -p wordcraft-engine flushing_writes || kode=1
+          m="$k/$APP/Cargo.toml"; kode=0
+          t() { n=$1; shift; bash $s/senyap.sh kit-$n-$APP cargo test --manifest-path "$m" "$@" || kode=1; }
+          t kit -p sidigit-android-kit
+          case $APP in
+            wordcraft) t mesin -p wordcraft-engine -- flushing_writes held_copies; t layar -p wordcraft-ui-egui --lib -- backstage ;;
+            deckcraft) t slide -p sidigit-slide-android; t mesin -p deckcraft-engine --lib -- recovery; t layar -p deckcraft-ui-egui --lib -- backstage ;;
+            gridcraft) t cell -p sidigit-cell-android; t mesin -p gridcraft-engine --lib -- pemulihan; t layar -p gridcraft-ui-egui --lib -- touch_ leaving_the_app a_narrow_window ;;
+          esac
           exit $kode
       - if: failure()
         env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}" }
@@ -125,7 +135,11 @@ jobs:
           p=""; for b in $ABI; do case $b in x86_64) p="$p,android-x64";; arm64-v8a) p="$p,android-arm64";; esac; done
           P="${p#,}" bash kode/office/android/senyap.sh apk-uji bash -c 'cd kode/apps/sidigit_pindai && flutter build apk --debug --target-platform "$P"'
           cp kode/apps/sidigit_pindai/build/app/outputs/flutter-apk/app-debug.apk sidigit-omr-uji.apk; ls -l *.apk
-          unzip -l sidigit-omr-uji.apk | grep -q libsidigit_word.so
+          isi="$(unzip -l sidigit-omr-uji.apk)"
+          for a in ${{ join(fromJSON(inputs.app), ' ') }}; do for b in $ABI; do
+            case $a in wordcraft) n=word;; deckcraft) n=slide;; gridcraft) n=cell;; esac
+            [[ "$isi" == *"lib/$b/libsidigit_$n.so"* ]] || { echo "$n $b tidak ikut"; exit 1; }
+          done; done
       - if: always()
         env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}" }
         run: |
@@ -136,10 +150,12 @@ jobs:
     if: inputs.emulator
     needs: apk
     runs-on: ubuntu-latest
-    timeout-minutes: 70
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
+        program: ${{ fromJSON(inputs.program) }}
+        nama: [hp, tablet, hp-lama]
         include:
           - { nama: hp, api: 34, profil: pixel_6 }
           - { nama: tablet, api: 34, profil: pixel_tablet }
@@ -162,10 +178,10 @@ jobs:
           disk-size: 6G
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: bash kode/office/android/uji-emulator.sh uji/sidigit-omr-uji.apk gambar; k=$?; adb logcat -d > gambar/logcat.txt; exit $k
+          script: bash kode/office/android/uji-emulator.sh uji/sidigit-omr-uji.apk gambar ${{ matrix.program }}; k=$?; adb logcat -d > gambar/logcat.txt; exit $k
       - if: always()
         env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}" }
         run: |
           test -d gambar || exit 0
-          tar -czf "gambar-${{ matrix.nama }}.tar.gz" gambar
-          gh release upload "${{ inputs.draf }}" "gambar-${{ matrix.nama }}.tar.gz" -R "$R" --clobber
+          tar -czf "gambar-${{ matrix.program }}-${{ matrix.nama }}.tar.gz" gambar
+          gh release upload "${{ inputs.draf }}" "gambar-${{ matrix.program }}-${{ matrix.nama }}.tar.gz" -R "$R" --clobber
