@@ -55,6 +55,7 @@ jobs:
           kode=0
           cargo test --no-fail-fast ${{ matrix.paket }} > "$RUNNER_TEMP/tes.log" 2>&1 || kode=$?
           grep -E '^error|^ +--> |^test .*FAILED|^test result|panicked at|^ +(left|right):|Running|has overflowed' "$RUNNER_TEMP/tes.log" | grep -v 'warning' | tail -300 || true
+          if [ "${{ matrix.nama }}" = SIDIGIT-PDF ]; then grep -A3 "panicked at" "$RUNNER_TEMP/tes.log" | cut -c1-500 | tail -260 || true; fi
           exit $kode
 
   hulu:
@@ -79,6 +80,7 @@ jobs:
           cd "$k/$a"
           CRAFT_FONTS_DIR="$k/craft-fonts" CRAFT_I18N_DIR="$k/i18n" CRAFT_I18N_REQUIRED=1 cargo test --locked --no-fail-fast -p $a-engine -p $a-ui-egui -p $a $lagi > "$RUNNER_TEMP/tes.log" 2>&1 || kode=$?
           grep -E '^error|^ +--> |^ +(= note|\|.*(expected|not found|unused))|^test .*FAILED|^test result|panicked at|^ +(left|right):|Running|has overflowed|No glyph' "$RUNNER_TEMP/tes.log" | tail -300 || true
+          grep -A3 "panicked at" "$RUNNER_TEMP/tes.log" | cut -c1-500 | tail -260 || true
           exit $kode
 
   office:
@@ -171,12 +173,12 @@ jobs:
           Get-ChildItem "$env:APPDATA\SIDIGIT-Office\$env:NAMA" -ErrorAction SilentlyContinue | ForEach-Object Name
           $gagal = @()
           if ($p.HasExited) { $gagal += "berhenti sendiri, kode $($p.ExitCode)" }
-          if ($judul -notmatch "SIDIGIT $env:NAMA") { $gagal += "judul jendela" }
+          if ($judul -notmatch "SIDIGIT $env:NAMA|Berkas uji\.xlsx") { $gagal += "judul jendela" }
           # Judul Slide tidak memuat nama berkas; berkas yang terbuka tercatat di daftar terakhir dibuka.
           $ingat = Get-ChildItem "$env:APPDATA\SIDIGIT-Office\$env:NAMA" -Recurse -File -Include *.toml, *.json, *.log -ErrorAction SilentlyContinue | Select-String "Berkas uji" -SimpleMatch
           if ($judul -notmatch "Berkas uji" -and -not $ingat) { $gagal += "berkas dari argumen tidak terbuka" }
           if (-not (Test-Path $f)) { $gagal += "berkas uji tidak dibuat" }
-          Get-ChildItem "$env:APPDATA\SIDIGIT-Office\$env:NAMA\logs" -File -ErrorAction SilentlyContinue | Get-Content | Select-String "ERROR|WARN" | Select-Object -First 8 | ForEach-Object Line
+          Get-ChildItem "$env:APPDATA\SIDIGIT-Office\$env:NAMA\logs" -File -Filter *.log -ErrorAction SilentlyContinue | Get-Content -ErrorAction SilentlyContinue | Select-String "ERROR|WARN" | Select-Object -First 8 | ForEach-Object Line
           if ($luar) { $gagal += "ada koneksi keluar: $(($luar.RemoteAddress | Select-Object -Unique) -join ', ')" }
           if (Test-Path "$env:APPDATA\$env:APP") { $gagal += "folder data hulu dibuat" }
           if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }

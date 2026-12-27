@@ -87,6 +87,9 @@ jobs:
       - uses: actions/cache/restore@v4
         if: ${{ inputs.office }}
         with: { path: office-bin, fail-on-cache-miss: true, key: "office-deckcraft-windows-${{ hashFiles('office/*.sh', 'office/katalog.py', 'office/ikon/**', 'office/i18n/**', 'office/deckcraft.patch') }}" }
+      - uses: actions/cache/restore@v4
+        if: ${{ inputs.office }}
+        with: { path: office-bin, fail-on-cache-miss: true, key: "office-gridcraft-windows-${{ hashFiles('office/*.sh', 'office/katalog.py', 'office/ikon/**', 'office/i18n/**', 'office/gridcraft.patch') }}" }
       - name: Bangun
         shell: pwsh
         run: |
@@ -367,12 +370,12 @@ jobs:
             public static string[] Daftar(string ext) { var l = new List<string>(); IEnum e; if (SHAssocEnumHandlers(ext, 0, out e) != 0) return l.ToArray(); IHandler h; uint g; while (e.Next(1, out h, out g) == 0 && g == 1) { string s; h.GetUIName(out s); l.Add(s); } return l.ToArray(); }
           }
           '@
-            foreach ($x in @(@("Word", ".docx"), @("Word", ".doc"), @("Slide", ".pptx"), @("Slide", ".ppt"))) {
+            foreach ($x in @(@("Word", ".docx"), @("Word", ".doc"), @("Slide", ".pptx"), @("Slide", ".ppt"), @("Cell", ".xlsx"), @("Cell", ".csv"))) {
               $n = "SIDIGIT $($x[0])"; $d = [Buka]::Daftar($x[1])
               Write-Host "       Buka dengan $($x[1]): $($d -join ', ')"
               Cek "$n muncul di Buka dengan untuk $($x[1])" ($d -contains $n)
             }
-            foreach ($n in "word", "slide") { Cek "sidigit-$n terpasang" (Test-Path "$app\office\sidigit-$n.exe") }
+            foreach ($n in "word", "slide", "cell") { Cek "sidigit-$n terpasang" (Test-Path "$app\office\sidigit-$n.exe") }
           }
           Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
           $habis = (Get-Date).AddSeconds(90); while ((Test-Path "$app\unins000.exe") -and (Get-Date) -lt $habis) { Start-Sleep 1 }; Start-Sleep 3
