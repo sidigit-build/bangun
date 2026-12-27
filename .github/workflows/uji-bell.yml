@@ -1,0 +1,206 @@
+# Uji SIDIGIT-Bell di Windows: tes mesinnya, lalu pemasang dipasang, diperbarui selagi mesin
+# berjalan, dan dicopot. Tidak menerbitkan dan tidak mengunggah apa pun: hasil bangun hilang
+# bersama runner.
+#
+# Jalankan:  gh workflow run uji-bell.yml -R sidigit-build/bangun -f ref=<cabang>
+name: Uji SIDIGIT-Bell
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Cabang atau tag di sidigit-omr"
+        required: true
+
+permissions: { contents: read }
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  tes:
+    name: Tes mesin bel
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Tes
+        shell: pwsh
+        run: |
+          # Log ini publik: cuplikan kode dari kompilator tidak ditampilkan.
+          cargo test --no-fail-fast -p bel-core -p agen-core -p sidigit-bel *> "$env:RUNNER_TEMP\tes.log"
+          $kode = $LASTEXITCODE
+          Select-String -Path "$env:RUNNER_TEMP\tes.log" -Pattern '^error', '^\s+--> ', '^test ', '^test result', 'panicked at', 'terlalu lama', '^\s+(left|right):', 'Running' | ForEach-Object Line
+          exit $kode
+
+  pemasang:
+    name: Pasang, perbarui, copot
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "x86_64-pc-windows-msvc" }
+      - name: Inno Setup
+        shell: pwsh
+        run: if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+      - name: Bangun
+        shell: pwsh
+        run: |
+          pwsh -File scripts\build-windows.ps1 *> "$env:RUNNER_TEMP\bangun.log"
+          $kode = $LASTEXITCODE
+          Select-String -Path "$env:RUNNER_TEMP\bangun.log" -Pattern '^error', '^\s+--> ', 'Finished', 'Installer:', 'Error on line', 'Compile aborted', 'Inno Setup' | ForEach-Object Line
+          if ($kode -ne 0) { exit $kode }
+          Copy-Item dist\windows\*-setup.exe "$env:RUNNER_TEMP\setup.exe"
+          # Kode sumber tidak diperlukan lagi.
+          Set-Location $env:RUNNER_TEMP
+          Get-ChildItem $env:GITHUB_WORKSPACE -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+      - name: Uji pemasang
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Set-TimeZone "SE Asia Standard Time"
+          [TimeZoneInfo]::ClearCachedData()
+          $app = "$env:LOCALAPPDATA\Programs\SIDIGIT-OMR"
+          $bel = "$app\sidigit-bel.exe"
+          $data = "$env:APPDATA\SIDIGIT-OMR\data"
+          $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+          $setup = "$env:RUNNER_TEMP\setup.exe"
+          $gagal = @()
+          function Cek($nama, $ya) { if ($ya) { Write-Host "LULUS  $nama" } else { Write-Host "GAGAL  $nama"; $script:gagal += $nama } }
+          function Mesin { @(Get-CimInstance Win32_Process -Filter "Name='sidigit-bel.exe'" | Where-Object { $_.CommandLine -match '--mesin' }) }
+          function Pengawas { @(Get-CimInstance Win32_Process -Filter "Name='sidigit-bel.exe'" | Where-Object { $_.CommandLine -match '--jaga' }) }
+          function Tunggu($d, [scriptblock]$f) { $s = Get-Date; while (-not (& $f)) { if (((Get-Date) - $s).TotalSeconds -gt $d) { return $false }; Start-Sleep -Milliseconds 300 }; $true }
+          function Pasang($log) { $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=$env:RUNNER_TEMP\$log" -Wait -PassThru; $p.ExitCode }
+          function Bel {
+            Get-ChildItem "$data\bel-riwayat\*.jsonl" -ErrorAction SilentlyContinue | Get-Content | ForEach-Object { $_ | ConvertFrom-Json }
+          }
+          function Jadwal([int[]]$menit) {
+            $t = @(); $i = 0
+            foreach ($m in $menit) { $i++; $t += @{ id = $i; nama = "Uji $m"; acuan = @{ Pukul = $m }; geser = 0; hari = @($true) * 7 } }
+            $h = @(); 1..7 | ForEach-Object { $h += @{ jp = 0 } }
+            $d = @{ versi = 1; aktif = $true; volume = 0; setelan = @{ senyap = $true; tahan = $true }
+              roster = @(@{ id = 1; nama = "Uji"; aktif = $true; mulai = 435; menit = 40; istirahat = @(); hari = $h; tambahan = $t }) }
+            [IO.File]::WriteAllText("$data\bel.json", ($d | ConvertTo-Json -Depth 8))
+          }
+          function Kini { $n = Get-Date; $n.Hour * 60 + $n.Minute }
+
+          # 1. Pasang pertama kali
+          Cek "pemasang selesai" ((Pasang "1.log") -eq 0)
+          Cek "program mesin bel terpasang" (Test-Path $bel)
+          Cek "mesin bel tidak menyala sendiri pada pemasangan pertama" ((Mesin).Count -eq 0)
+
+          # 2. Bel terjadwal, tanpa kartu suara
+          New-Item -ItemType Directory -Force $data | Out-Null
+          $m = (Kini) + 2
+          Jadwal @($m)
+          Start-Process $bel -ArgumentList "--jaga"
+          Cek "mesin menyala" (Tunggu 20 { (Mesin).Count -eq 1 })
+          Start-Process $bel -ArgumentList "--jaga"; Start-Sleep 5
+          Cek "tidak pernah ada dua mesin" ((Mesin).Count -eq 1)
+          Cek "bel terjadwal tercatat" (Tunggu 200 { @(Bel | Where-Object { $_.isi.Bel.menit -eq $m }).Count -ge 1 })
+          Bel | Where-Object { $_.isi.Bel } | ForEach-Object { Write-Host "       jatuh tempo $($_.isi.Bel.menit * 60) detik $($_.detik) hasil $($_.isi.Bel.hasil | ConvertTo-Json -Compress)" }
+          Write-Host "== permintaan daya"; powercfg /requests | Select-String "sidigit-bel", "SYSTEM:", "DISPLAY:"
+
+          # 3. Mati paksa
+          $lama = (Mesin)[0].ProcessId
+          Stop-Process -Id $lama -Force
+          Cek "hidup lagi sesudah dimatikan paksa" (Tunggu 20 { $x = Mesin; $x.Count -eq 1 -and $x[0].ProcessId -ne $lama })
+
+          # 4. Jendela aplikasi
+          $jendela = Start-Process "$app\SIDIGIT-OMR.exe" -PassThru
+          Start-Sleep 12
+          $adaJendela = -not $jendela.HasExited
+          Write-Host "       jendela terbuka di runner: $adaJendela"
+
+          # 5. Pembaruan selagi mesin berjalan
+          $sidik = (Get-FileHash "$data\bel.json").Hash
+          $lama = (Mesin)[0].ProcessId
+          $waktu = (Get-Item $bel).CreationTimeUtc
+          Cek "pembaruan selesai selagi bel berjalan" ((Pasang "2.log") -eq 0)
+          Cek "pembaruan tidak menunda berkas sampai komputer dinyalakan ulang" (-not (Select-String -Path "$env:RUNNER_TEMP\2.log" -Pattern "Need to restart Windows\? Yes", "will be replaced after restart" -Quiet))
+          Cek "mesin menyala lagi sesudah pembaruan" (Tunggu 30 { $x = Mesin; $x.Count -eq 1 -and $x[0].ProcessId -ne $lama })
+          Cek "jadwal tidak berubah oleh pembaruan" ((Get-FileHash "$data\bel.json").Hash -eq $sidik)
+          Cek "penanda pemasangan dihapus" (-not (Test-Path "$data\bel-mesin\dipasang"))
+          $m = (Kini) + 2; Jadwal @($m)
+          Cek "bel sesudah pembaruan tercatat" (Tunggu 200 { @(Bel | Where-Object { $_.isi.Bel.menit -eq $m }).Count -ge 1 })
+          Get-Process SIDIGIT-OMR -ErrorAction SilentlyContinue | Stop-Process -Force
+
+          # 6. Pembaruan yang gagal: satu berkas sengaja dikunci
+          $lama = (Mesin)[0].ProcessId
+          $kunci = [IO.File]::Open("$app\sidigit-omr-cli.exe", "Open", "Read", "None")
+          $k = Pasang "3.log"
+          $kunci.Close()
+          Cek "pemasangan yang terhalang melapor gagal (kode $k)" ($k -ne 0)
+          Cek "bel menyala lagi sesudah pemasangan gagal" (Tunggu 30 { $x = Mesin; $x.Count -eq 1 -and $x[0].ProcessId -ne $lama })
+          $k = Pasang "4.log"
+          Cek "pemasangan ulang berhasil (kode $k)" ($k -eq 0)
+          Cek "mesin menyala lagi" (Tunggu 30 { (Mesin).Count -eq 1 })
+
+          if ($gagal) { throw "Tidak lulus: $($gagal -join '; ')" }
+
+      # Kartu suara semu, supaya bunyinya benar-benar melewati Windows dan bisa direkam di sini.
+      - name: Kartu suara semu
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925
+
+      - name: Uji bunyi
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          pip install --quiet sounddevice numpy
+          $data = "$env:APPDATA\SIDIGIT-OMR\data"
+          $bel = "$env:LOCALAPPDATA\Programs\SIDIGIT-OMR\sidigit-bel.exe"
+          $j = [IO.File]::ReadAllText("$data\bel.json") | ConvertFrom-Json
+          $n = Get-Date; $m = $n.Hour * 60 + $n.Minute + 2
+          $j.volume = 80; $j.setelan.senyap = $false
+          $j.roster[0].tambahan[0].nama = "Uji bunyi"; $j.roster[0].tambahan[0].acuan.Pukul = $m
+          [IO.File]::WriteAllText("$data\bel.json", ($j | ConvertTo-Json -Depth 8))
+          if (-not (Get-Process sidigit-bel -ErrorAction SilentlyContinue)) { Start-Process $bel -ArgumentList "--jaga" }
+          @'
+          import sys, time, datetime, numpy as np, sounddevice as sd
+          menit = int(sys.argv[1])
+          d = [i for i, x in enumerate(sd.query_devices()) if x['max_input_channels'] and 'CABLE Output' in x['name']]
+          assert d, 'kartu suara semu tidak ada'
+          fs = int(sd.query_devices(d[0])['default_samplerate'])
+          n = datetime.datetime.now(); tempo = n.replace(hour=menit // 60, minute=menit % 60, second=0, microsecond=0)
+          time.sleep(max(0, (tempo - n).total_seconds() - 5))
+          mulai = datetime.datetime.now()
+          r = np.abs(sd.rec(fs * 25, samplerate=fs, channels=1, device=d[0], blocking=True)[:, 0])
+          i = np.flatnonzero(r > 0.01)
+          assert len(i), f'tidak ada bunyi (puncak {r.max():.5f})'
+          awal = (mulai - tempo).total_seconds() + i[0] / fs
+          print(f'bunyi terekam: mulai {awal:+.2f} detik dari jadwal, lama {(i[-1] - i[0]) / fs:.1f} detik, puncak {r.max():.2f}')
+          assert -1 < awal < 3
+          '@ | Set-Content "$env:RUNNER_TEMP\rekam.py"
+          python "$env:RUNNER_TEMP\rekam.py" $m
+          $kode = $LASTEXITCODE
+          Start-Sleep 3
+          Get-ChildItem "$data\bel-riwayat\*.jsonl" | Get-Content | Select-Object -Last 6
+          exit $kode
+
+      - name: Copot
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $app = "$env:LOCALAPPDATA\Programs\SIDIGIT-OMR"
+          $data = "$env:APPDATA\SIDIGIT-OMR\data"
+          $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+          if (-not (Get-Process sidigit-bel -ErrorAction SilentlyContinue)) { Start-Process "$app\sidigit-bel.exe" -ArgumentList "--jaga"; Start-Sleep 5 }
+          Set-ItemProperty $run -Name "SIDIGIT-Bell" -Value "`"$app\sidigit-bel.exe`" --jaga --data `"$data`""
+          Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+          Start-Sleep 5
+          $gagal = @()
+          if (Get-Process sidigit-bel -ErrorAction SilentlyContinue) { $gagal += "mesin masih berjalan" }
+          if (Test-Path "$app\sidigit-bel.exe") { $gagal += "program tertinggal" }
+          if ((Get-ItemProperty $run)."SIDIGIT-Bell") { $gagal += "pendaftaran menyala otomatis tertinggal" }
+          if (-not (Test-Path "$data\bel.json")) { $gagal += "jadwal ikut terhapus" }
+          if ($gagal) { throw ($gagal -join "; ") }
+          Write-Host "LULUS  mesin berhenti, program dan pendaftarannya hilang, jadwal tetap ada"
