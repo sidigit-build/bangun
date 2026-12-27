@@ -114,6 +114,9 @@ jobs:
           $ErrorActionPreference = "Stop"
           Set-TimeZone "SE Asia Standard Time"
           [TimeZoneInfo]::ClearCachedData()
+          # Bel uji dijadwalkan "menit ini + 2"; menjelang tengah malam menit itu tidak ada (1440).
+          if ((Get-Date).Hour -eq 23) { Set-TimeZone "Tokyo Standard Time" }
+          [TimeZoneInfo]::ClearCachedData()
           $app = "$env:LOCALAPPDATA\Programs\SIDIGIT-OMR"
           $bel = "$app\sidigit-bel.exe"
           $data = "$env:APPDATA\SIDIGIT-OMR\data"
