@@ -11,6 +11,10 @@ on:
       ref:
         description: "Cabang atau tag di sidigit-omr"
         required: true
+      tes:
+        description: "Tes mesinnya"
+        type: boolean
+        default: true
       pemasang:
         description: "Bangun dan uji pemasangnya juga"
         type: boolean
@@ -24,6 +28,7 @@ env:
 jobs:
   tes:
     name: Tes mesin bel
+    if: ${{ inputs.tes }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -78,6 +83,7 @@ jobs:
           Get-ChildItem $env:GITHUB_WORKSPACE -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
       - name: Uji pemasang
+        timeout-minutes: 20
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -93,7 +99,11 @@ jobs:
           function Mesin { @(Get-CimInstance Win32_Process -Filter "Name='sidigit-bel.exe'" | Where-Object { $_.CommandLine -match '--mesin' }) }
           function Pengawas { @(Get-CimInstance Win32_Process -Filter "Name='sidigit-bel.exe'" | Where-Object { $_.CommandLine -match '--jaga' }) }
           function Tunggu($d, [scriptblock]$f) { $s = Get-Date; while (-not (& $f)) { if (((Get-Date) - $s).TotalSeconds -gt $d) { return $false }; Start-Sleep -Milliseconds 300 }; $true }
-          function Pasang($log) { $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=$env:RUNNER_TEMP\$log" -Wait -PassThru; $p.ExitCode }
+          function Pasang($log) { $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=$env:RUNNER_TEMP\$log" -PassThru
+            $null = $p.Handle
+            # Bukan -Wait: itu ikut menunggu mesin bel yang dinyalakan pemasang.
+            if (-not $p.WaitForExit(180000)) { Get-Content "$env:RUNNER_TEMP\$log" -Tail 15 | Out-Host; $p.Kill($true); return 999 }
+            $p.ExitCode }
           function Bel {
             Get-ChildItem "$data\bel-riwayat\*.jsonl" -ErrorAction SilentlyContinue | Get-Content | ForEach-Object { $_ | ConvertFrom-Json }
           }
@@ -163,11 +173,13 @@ jobs:
 
       # Kartu suara semu, supaya bunyinya benar-benar melewati Windows dan bisa direkam di sini.
       - name: Kartu suara semu
+        timeout-minutes: 5
         if: ${{ !cancelled() }}
         continue-on-error: true
         uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925
 
       - name: Uji bunyi
+        timeout-minutes: 8
         if: ${{ !cancelled() }}
         shell: pwsh
         run: |
@@ -204,6 +216,7 @@ jobs:
           exit $kode
 
       - name: Copot
+        timeout-minutes: 5
         if: ${{ !cancelled() }}
         shell: pwsh
         run: |
@@ -213,7 +226,9 @@ jobs:
           $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
           if (-not (Get-Process sidigit-bel -ErrorAction SilentlyContinue)) { Start-Process "$app\sidigit-bel.exe" -ArgumentList "--jaga"; Start-Sleep 5 }
           Set-ItemProperty $run -Name "SIDIGIT-Bell" -Value "`"$app\sidigit-bel.exe`" --jaga --data `"$data`""
-          Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+          Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
+          $habis = (Get-Date).AddSeconds(90)
+          while ((Test-Path "$app\unins000.exe") -and (Get-Date) -lt $habis) { Start-Sleep 1 }
           Start-Sleep 5
           $gagal = @()
           if (Get-Process sidigit-bel -ErrorAction SilentlyContinue) { $gagal += "mesin masih berjalan" }
