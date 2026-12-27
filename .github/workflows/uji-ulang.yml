@@ -1,0 +1,48 @@
+# Ulangi satu kelompok tes berkali-kali untuk menangkap tes yang kadang macet atau gagal.
+name: Ulangi tes
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: "Cabang atau tag sidigit-omr", required: true }
+      paket: { description: "Crate", default: "jadwal-core" }
+      tes: { description: "Nama berkas tes", default: "tes_mendalam" }
+      kali: { description: "Berapa kali", default: "60" }
+      batas: { description: "Batas detik per putaran", default: "240" }
+
+permissions: { contents: read }
+
+jobs:
+  ulang:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 350
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, windows-latest, macos-15-intel] } }
+    defaults: { run: { shell: bash } }
+    env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: "1", CARGO_PROFILE_TEST_DEBUG: "1" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Bangun
+        run: cargo test --locked -p ${{ inputs.paket }} --test ${{ inputs.tes }} --no-run > "$RUNNER_TEMP/b.log" 2>&1 || { grep -E '^error' "$RUNNER_TEMP/b.log"; exit 1; }
+      - name: Ulangi
+        run: |
+          b=$(sed -nE 's/.*Executable .*\((.*)\).*/\1/p' "$RUNNER_TEMP/b.log" | tail -1 | tr '\\' '/'); b="$PWD/$b"; ls "$b"
+          cd crates/${{ inputs.paket }}; "$b" --list 2>/dev/null | sed -n 's/: test$//p' | tr -d '\r' | sort > "$RUNNER_TEMP/semua"
+          buruk=0
+          for i in $(seq ${{ inputs.kali }}); do
+            s=$SECONDS; "$b" > "$RUNNER_TEMP/t.log" 2>&1 & p=$!
+            while kill -0 $p 2>/dev/null && [ $((SECONDS - s)) -lt ${{ inputs.batas }} ]; do sleep 1; done
+            if kill -0 $p 2>/dev/null; then
+              buruk=$((buruk + 1)); echo "putaran $i: MACET sesudah $((SECONDS - s)) detik; belum selesai:"
+              sed -nE 's/^test (.*) \.\.\. .*/\1/p' "$RUNNER_TEMP/t.log" | tr -d '\r' | sort | comm -13 - "$RUNNER_TEMP/semua"
+              if [ "$RUNNER_OS" = macOS ]; then sample $p 3 -mayDie 2>/dev/null | grep -E 'jadwal_core|tes_mendalam|Thread_' | sed -E 's/ in .*//' | head -40; fi
+              kill -9 $p; wait $p 2>/dev/null || true
+            else
+              k=0; wait $p || k=$?
+              echo "putaran $i: kode $k, $((SECONDS - s)) detik"
+              if [ $k != 0 ]; then buruk=$((buruk + 1)); grep -E 'FAILED|panicked' "$RUNNER_TEMP/t.log" | head; fi
+            fi
+          done
+          echo "buruk: $buruk dari ${{ inputs.kali }}"; [ $buruk = 0 ]

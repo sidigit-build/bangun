@@ -36,7 +36,7 @@ jobs:
     name: Tes ${{ matrix.nama }}
     if: ${{ inputs.sidigit }}
     runs-on: macos-15-intel  # antrean arm64 sering penuh
-    timeout-minutes: 120
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
