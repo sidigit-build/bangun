@@ -28,16 +28,16 @@ env:
 
 jobs:
   test:
-    runs-on: macos-15-intel  # antrean arm64 (macos-14/15) sering penuh; target universal tetap dibangun
+    runs-on: macos-15
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.tag }}", token: "${{ secrets.SIDIGIT_TOKEN }}" }
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --no-fail-fast
 
   macos:
-    needs: test
     runs-on: macos-15-intel  # antrean arm64 (macos-14/15) sering penuh; target universal tetap dibangun
     steps:
       - uses: actions/checkout@v4
@@ -67,7 +67,6 @@ jobs:
             dist/macos/*.zip
 
   windows:
-    needs: test
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -89,7 +88,6 @@ jobs:
             dist/windows/*.zip
 
   android:
-    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -119,7 +117,7 @@ jobs:
             dist/android/*.apk
 
   release:
-    needs: [macos, windows, android]
+    needs: [test, macos, windows, android]
     runs-on: ubuntu-latest
     env:
       TAG: ${{ inputs.tag }}
