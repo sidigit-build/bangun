@@ -277,7 +277,8 @@ jobs:
           function Cek($nama, $ya) { if ($ya) { Write-Host "LULUS  $nama" } else { Write-Host "GAGAL  $nama"; $script:gagal += $nama } }
           function Pasang($berkas) { $p = Start-Process $berkas -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER" -PassThru; $null = $p.Handle
             if (-not $p.WaitForExit(180000)) { $p.Kill($true); return 999 }; $p.ExitCode }
-          function Sidik { $h = @{}; Get-ChildItem $data -Recurse -File | Where-Object { $_.FullName -notmatch 'bel-mesin|bel-riwayat|\\log' } | ForEach-Object { $h[$_.FullName.Substring($data.Length)] = (Get-FileHash $_.FullName).Hash }; $h }
+          # bel-hari-ini.json = sampai jam berapa bel hari ini sudah dinilai; mesin bel menulisnya terus.
+          function Sidik { $h = @{}; Get-ChildItem $data -Recurse -File | Where-Object { $_.FullName -notmatch 'bel-mesin|bel-riwayat|bel-hari-ini\.json|\\log' } | ForEach-Object { $h[$_.FullName.Substring($data.Length)] = (Get-FileHash $_.FullName).Hash }; $h }
           Get-Process sidigit-bel, SIDIGIT-OMR -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
           Remove-Item "$env:APPDATA\SIDIGIT-OMR" -Recurse -Force -ErrorAction SilentlyContinue
           $lama = "$env:RUNNER_TEMP\lama.exe"
