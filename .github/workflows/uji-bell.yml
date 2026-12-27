@@ -24,6 +24,11 @@ on:
         type: boolean
         default: true
 
+      office:
+        description: "Sertakan SIDIGIT Office (hasil simpanan uji-office)"
+        type: boolean
+        default: true
+
 permissions: { contents: read }
 
 env:
@@ -67,6 +72,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
+      # Sama dengan uji-office, supaya kunci simpanannya cocok.
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false }
       - uses: dtolnay/rust-toolchain@stable
@@ -74,6 +81,12 @@ jobs:
       - name: Inno Setup
         shell: pwsh
         run: if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+      - uses: actions/cache/restore@v4
+        if: ${{ inputs.office }}
+        with: { path: office-bin, fail-on-cache-miss: true, key: "office-wordcraft-windows-${{ hashFiles('office/*.sh', 'office/katalog.py', 'office/ikon/**', 'office/i18n/**', 'office/wordcraft.patch') }}" }
+      - uses: actions/cache/restore@v4
+        if: ${{ inputs.office }}
+        with: { path: office-bin, fail-on-cache-miss: true, key: "office-deckcraft-windows-${{ hashFiles('office/*.sh', 'office/katalog.py', 'office/ikon/**', 'office/i18n/**', 'office/deckcraft.patch') }}" }
       - name: Bangun
         shell: pwsh
         run: |
@@ -81,6 +94,7 @@ jobs:
             $env:CARGO_PROFILE_RELEASE_LTO = "off"; $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "64"; $env:CARGO_PROFILE_RELEASE_OPT_LEVEL = "1"
             (Get-Content installer\windows\SIDIGIT-OMR.iss) -replace 'Compression=lzma2/max', 'Compression=lzma2/fast' | Set-Content installer\windows\SIDIGIT-OMR.iss
           }
+          if ("${{ inputs.office }}" -eq "true") { $env:SIDIGIT_OFFICE_DIR = "$PWD\office-bin" }
           pwsh -File scripts\build-windows.ps1 *> "$env:RUNNER_TEMP\bangun.log"
           $kode = $LASTEXITCODE
           Select-String -Path "$env:RUNNER_TEMP\bangun.log" -Pattern '^error', '^\s+--> ', 'Finished', 'Installer:', 'Error on line', 'Compile aborted', 'Inno Setup' | ForEach-Object Line
@@ -249,3 +263,118 @@ jobs:
           if (-not (Test-Path "$data\bel.json")) { $gagal += "jadwal ikut terhapus" }
           if ($gagal) { throw ($gagal -join "; ") }
           Write-Host "LULUS  mesin berhenti, program dan pendaftarannya hilang, jadwal tetap ada"
+
+      # Yang dialami sekolah: 0.13.1 yang terbit, berisi roster dan bel, lalu diperbarui.
+      - name: Perbarui dari 0.13.1
+        timeout-minutes: 20
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $app = "$env:LOCALAPPDATA\Programs\SIDIGIT-OMR"; $data = "$env:APPDATA\SIDIGIT-OMR\data"
+          $office = "${{ inputs.office }}" -eq "true"
+          $gagal = @()
+          function Cek($nama, $ya) { if ($ya) { Write-Host "LULUS  $nama" } else { Write-Host "GAGAL  $nama"; $script:gagal += $nama } }
+          function Pasang($berkas) { $p = Start-Process $berkas -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER" -PassThru; $null = $p.Handle
+            if (-not $p.WaitForExit(180000)) { $p.Kill($true); return 999 }; $p.ExitCode }
+          function Sidik { $h = @{}; Get-ChildItem $data -Recurse -File | Where-Object { $_.FullName -notmatch 'bel-mesin|bel-riwayat|\\log' } | ForEach-Object { $h[$_.FullName.Substring($data.Length)] = (Get-FileHash $_.FullName).Hash }; $h }
+          Get-Process sidigit-bel, SIDIGIT-OMR -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+          Remove-Item "$env:APPDATA\SIDIGIT-OMR" -Recurse -Force -ErrorAction SilentlyContinue
+          $lama = "$env:RUNNER_TEMP\lama.exe"
+          Invoke-WebRequest "https://github.com/SIDIGIT-23/sidigit-rilis/releases/download/omr-v0.13.1/SIDIGIT-OMR-0.13.1-windows-x64-setup.exe" -OutFile $lama
+          Cek "0.13.1 terpasang" ((Pasang $lama) -eq 0)
+          New-Item -ItemType Directory -Force "$data\agen" | Out-Null
+          [IO.File]::WriteAllText("$data\agen\izin.json", '{"format":1,"akses":"tulis"}')
+          @'
+          import json, subprocess, sys, time
+          exe, tugas, berkas = sys.argv[1:]
+          p = subprocess.Popen([exe], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding='utf-8')
+          n = 0
+          def minta(m, a):
+              global n; n += 1
+              p.stdin.write(json.dumps({'jsonrpc': '2.0', 'id': n, 'method': m, 'params': a}) + '\n'); p.stdin.flush()
+              return json.loads(p.stdout.readline())
+          def alat(nama, **a):
+              v = minta('tools/call', {'name': nama, 'arguments': a})['result']
+              d = v.get('structuredContent') or {}
+              assert not v.get('isError') and not d.get('galat'), (nama, json.dumps(v, ensure_ascii=False)[:600])
+              return d
+          minta('initialize', {'protocolVersion': '2025-11-25', 'capabilities': {}, 'clientInfo': {'name': 'Uji', 'version': '1'}})
+          if tugas == 'isi':
+              g, k, m = [f'Guru Uji {i:02}' for i in range(1, 13)], ['7.1', '7.2', '8.1', '9.1'], [f'Mapel Uji {i}' for i in range(1, 7)]
+              alat('time_simpan_guru', guru=[{'nama': x, 'kode': f'G{i}'} for i, x in enumerate(g)])
+              alat('time_simpan_mapel', mapel=[{'nama': x, 'kode': f'M{i}'} for i, x in enumerate(m)])
+              alat('time_simpan_kelas', kelas=[{'nama': x, 'tingkat': x[0]} for x in k])
+              alat('time_simpan_pelajaran', pelajaran=[{'mapel': x, 'guru': [g[i * 2 + j % 2]], 'kelas': [y], 'pola': '2+2'} for i, x in enumerate(m) for j, y in enumerate(k)])
+              id = alat('time_susun_mulai', detik=10, berhenti_bila_lengkap=True)['kerja_id']
+              for _ in range(6):
+                  st = alat('time_kerja_status', kerja_id=id, tunggu_detik=20)['status']
+                  if st != 'berjalan': break
+              assert st == 'selesai', st
+          def bersih(v):  # yang boleh berbeda antarversi: penanda revisi
+              if isinstance(v, dict): return {a: bersih(b) for a, b in v.items() if a not in ('revisi', 'waktu')}
+              return [bersih(x) for x in v] if isinstance(v, list) else v
+          h = {j: bersih(alat('time_daftar', jenis=j, batas=200)) for j in ('mapel', 'guru', 'kelas', 'ruang', 'pelajaran')}
+          h['kartu'] = bersih(alat('time_kartu', batas=200)); h['terpasang'] = bersih(alat('time_kartu', status='terpasang', batas=200))
+          p.stdin.close(); p.wait()
+          t = json.dumps(h, ensure_ascii=False, indent=1, sort_keys=True)
+          if tugas == 'isi':
+              open(berkas, 'w', encoding='utf-8').write(t)
+              print('roster lama:', {a: len(max((x for x in b.values() if isinstance(x, list)), key=len, default=[])) for a, b in h.items()})
+          else:
+              import difflib
+              beda = list(difflib.unified_diff(open(berkas, encoding='utf-8').read().split('\n'), t.split('\n'), 'lama', 'baru', lineterm='', n=0))
+              print('\n'.join(beda[:40])); sys.exit(1 if beda else 0)
+          '@ | Set-Content "$env:RUNNER_TEMP\roster.py"
+          $env:PYTHONUTF8 = "1"; $r = "$env:RUNNER_TEMP\roster.py"; $isi = "$env:RUNNER_TEMP\roster-lama.json"
+          python $r "$app\sidigit-mcp.exe" isi $isi
+          Cek "roster dibuat dan disusun oleh 0.13.1" ($LASTEXITCODE -eq 0)
+          $h = @(); 1..7 | ForEach-Object { $h += @{ jp = 0 } }
+          $bel = @{ versi = 1; aktif = $true; volume = 0; setelan = @{ senyap = $true; tahan = $true }
+            roster = @(@{ id = 1; nama = "Roster lama"; aktif = $true; mulai = 435; menit = 40; istirahat = @(); hari = $h; tambahan = @(@{ id = 1; nama = "Upacara"; acuan = @{ Pukul = 430 }; geser = 0; hari = @($true) * 7 }) }) }
+          [IO.File]::WriteAllText("$data\bel.json", ($bel | ConvertTo-Json -Depth 8))
+          New-Item -ItemType Directory -Force "$data\bel-suara" | Out-Null
+          [IO.File]::WriteAllText("$data\bel-suara\rekaman sekolah.txt", "berkas pengguna")
+          # Jendela 0.13.1 dibuka sekali supaya datanya benar-benar ditulis versi itu.
+          $j = Start-Process "$app\SIDIGIT-OMR.exe" -PassThru; Start-Sleep 12; $null = $j.CloseMainWindow(); Start-Sleep 5
+          if (-not $j.HasExited) { Stop-Process -Id $j.Id -Force }
+          Start-Process "$app\sidigit-bel.exe" -ArgumentList "--jaga"; Start-Sleep 8
+          $a = Sidik; Write-Host "       $($a.Count) berkas data: $(($a.Keys | Sort-Object) -join ', ')"
+          Cek "pembaruan 0.13.1 ke versi baru selesai" ((Pasang "$env:RUNNER_TEMP\setup.exe") -eq 0)
+          $b = Sidik
+          $ubah = @($a.Keys | Where-Object { $a[$_] -ne $b[$_] })
+          if ($ubah) { Write-Host "       berubah: $($ubah -join ', ')" }
+          Cek "semua berkas data sama persis sesudah pembaruan" (-not $ubah)
+          python $r "$app\sidigit-mcp.exe" banding $isi
+          Cek "roster terbaca sama oleh versi baru" ($LASTEXITCODE -eq 0)
+          $j = Start-Process "$app\SIDIGIT-OMR.exe" -PassThru; Start-Sleep 15
+          Cek "jendela versi baru terbuka" (-not $j.HasExited)
+          $null = $j.CloseMainWindow(); Start-Sleep 5; if (-not $j.HasExited) { Stop-Process -Id $j.Id -Force; Start-Sleep 1 }
+          python $r "$app\sidigit-mcp.exe" banding $isi
+          Cek "roster tetap sama sesudah versi baru dibuka" ($LASTEXITCODE -eq 0)
+          $bel = [IO.File]::ReadAllText("$data\bel.json") | ConvertFrom-Json
+          Cek "jadwal bel tetap ada" ($bel.roster[0].nama -eq "Roster lama" -and $bel.roster[0].tambahan[0].nama -eq "Upacara")
+          Cek "mesin bel berjalan sesudah pembaruan" ([bool](Get-Process sidigit-bel -ErrorAction SilentlyContinue))
+
+          if ($office) {
+            Add-Type -TypeDefinition @'
+          using System; using System.Collections.Generic; using System.Runtime.InteropServices;
+          public static class Buka {
+            [ComImport, Guid("973810ae-9599-4b88-9e4d-6ee98c9552da"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IEnum { [PreserveSig] int Next(uint n, out IHandler h, out uint got); }
+            [ComImport, Guid("F04061AC-1659-4a3f-A954-775AA57FC083"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IHandler { [PreserveSig] int GetName([MarshalAs(UnmanagedType.LPWStr)] out string s); [PreserveSig] int GetUIName([MarshalAs(UnmanagedType.LPWStr)] out string s); }
+            [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHAssocEnumHandlers(string ext, int filter, out IEnum e);
+            public static string[] Daftar(string ext) { var l = new List<string>(); IEnum e; if (SHAssocEnumHandlers(ext, 0, out e) != 0) return l.ToArray(); IHandler h; uint g; while (e.Next(1, out h, out g) == 0 && g == 1) { string s; h.GetUIName(out s); l.Add(s); } return l.ToArray(); }
+          }
+          '@
+            foreach ($x in @(@("Word", ".docx"), @("Word", ".doc"), @("Slide", ".pptx"), @("Slide", ".ppt"))) {
+              $n = "SIDIGIT $($x[0])"; $d = [Buka]::Daftar($x[1])
+              Write-Host "       Buka dengan $($x[1]): $($d -join ', ')"
+              Cek "$n muncul di Buka dengan untuk $($x[1])" ($d -contains $n)
+            }
+            foreach ($n in "word", "slide") { Cek "sidigit-$n terpasang" (Test-Path "$app\office\sidigit-$n.exe") }
+          }
+          Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
+          $habis = (Get-Date).AddSeconds(90); while ((Test-Path "$app\unins000.exe") -and (Get-Date) -lt $habis) { Start-Sleep 1 }; Start-Sleep 3
+          Cek "pencopotan membersihkan Buka dengan" (-not (Get-Item "HKCU:\Software\Classes\.docx\OpenWithProgids" -ErrorAction SilentlyContinue | Where-Object { $_.Property -contains "SIDIGIT-OMR.word" }))
+          Cek "pencopotan menyisakan roster dan bel" ((Test-Path "$data\jadwal.json") -and (Test-Path "$data\bel.json"))
+          if ($gagal) { throw "Tidak lulus: $($gagal -join '; ')" }
