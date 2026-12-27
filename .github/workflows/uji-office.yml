@@ -71,10 +71,10 @@ jobs:
         run: |
           a=${{ matrix.app }}; k="$RUNNER_TEMP/office"; kode=0
           sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev > /dev/null
-          bash src/office/siapkan.sh $a "$k"
+          SIDIGIT_FONT_LENGKAP=1 bash src/office/siapkan.sh $a "$k"
           cd "$k/$a"
-          CRAFT_I18N_DIR="$k/i18n" CRAFT_I18N_REQUIRED=1 cargo test --locked --no-fail-fast -p $a-engine -p $a-ui-egui -p $a > "$RUNNER_TEMP/tes.log" 2>&1 || kode=$?
-          grep -E '^error|^ +--> |^ +(= note|\|.*(expected|not found|unused))|^test .*FAILED|^test result|panicked at|^ +(left|right):|Running|has overflowed' "$RUNNER_TEMP/tes.log" | tail -300 || true
+          CRAFT_FONTS_DIR="$k/craft-fonts" CRAFT_I18N_DIR="$k/i18n" CRAFT_I18N_REQUIRED=1 cargo test --locked --no-fail-fast -p $a-engine -p $a-ui-egui -p $a > "$RUNNER_TEMP/tes.log" 2>&1 || kode=$?
+          grep -E '^error|^ +--> |^ +(= note|\|.*(expected|not found|unused))|^test .*FAILED|^test result|panicked at|^ +(left|right):|Running|has overflowed|No glyph' "$RUNNER_TEMP/tes.log" | tail -300 || true
           exit $kode
 
   office:
@@ -106,8 +106,8 @@ jobs:
         run: |
           k="$(cygpath -u "$RUNNER_TEMP")/office"; t=x86_64-pc-windows-msvc; kode=0
           # Alat baris perintahnya hanya untuk menguji, tidak ikut dipasang.
-          { bash src/office/bangun.sh "$k" office-bin $t $APP && cd "$k/$APP" && CRAFT_I18N_DIR="$(cygpath -w "$k/i18n")" cargo build --release --locked -p $APP-cli --target $t; } > "$RUNNER_TEMP/bangun.log" 2>&1 || kode=$?
-          grep -E '^error|^ +--> |^ +(= note|\|.*(expected|not found|unused))|Finished|^warning: (wordcraft|deckcraft)|^siap|teks$|patch' "$RUNNER_TEMP/bangun.log" | tail -80 || true
+          { bash src/office/bangun.sh "$k" office-bin $t $APP && cd "$k/$APP" && CRAFT_FONTS_DIR="$(cygpath -w "$k/craft-fonts")" CRAFT_I18N_DIR="$(cygpath -w "$k/i18n")" cargo build --release --locked -p $APP-cli --target $t; } > "$RUNNER_TEMP/bangun.log" 2>&1 || kode=$?
+          grep -E '^error|^ +--> |^ +(= note|\|.*(expected|not found|unused))|Finished|^warning: .*(craft-fonts|wordcraft|deckcraft)|^siap|teks$|patch' "$RUNNER_TEMP/bangun.log" | tail -80 || true
           [ $kode = 0 ] || exit $kode
           mkdir -p "$GITHUB_WORKSPACE/office-bin/uji"; cp "$k/$APP/target/$t/release/$APP-cli.exe" "$GITHUB_WORKSPACE/office-bin/uji/"
           ls -l "$GITHUB_WORKSPACE/office-bin"
@@ -164,7 +164,11 @@ jobs:
           $gagal = @()
           if ($p.HasExited) { $gagal += "berhenti sendiri, kode $($p.ExitCode)" }
           if ($judul -notmatch "SIDIGIT $env:NAMA") { $gagal += "judul jendela" }
-          if ($judul -notmatch "Berkas uji") { $gagal += "berkas dari argumen tidak terbuka" }
+          # Judul Slide tidak memuat nama berkas; berkas yang terbuka tercatat di daftar terakhir dibuka.
+          $ingat = Get-ChildItem "$env:APPDATA\SIDIGIT-Office\$env:NAMA" -Recurse -File -Include *.toml, *.json, *.log -ErrorAction SilentlyContinue | Select-String "Berkas uji" -SimpleMatch
+          if ($judul -notmatch "Berkas uji" -and -not $ingat) { $gagal += "berkas dari argumen tidak terbuka" }
+          if (-not (Test-Path $f)) { $gagal += "berkas uji tidak dibuat" }
+          Get-ChildItem "$env:APPDATA\SIDIGIT-Office\$env:NAMA\logs" -File -ErrorAction SilentlyContinue | Get-Content | Select-String "ERROR|WARN" | Select-Object -First 8 | ForEach-Object Line
           if ($luar) { $gagal += "ada koneksi keluar: $(($luar.RemoteAddress | Select-Object -Unique) -join ', ')" }
           if (Test-Path "$env:APPDATA\$env:APP") { $gagal += "folder data hulu dibuat" }
           if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
