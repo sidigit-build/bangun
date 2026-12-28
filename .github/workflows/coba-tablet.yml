@@ -7,6 +7,8 @@ on:
       draf: { description: "Draf berisi APK", required: true }
       program: { description: "word, slide, atau cell", default: "cell" }
       ulang: { description: "Nomor (JSON)", default: "[1,2,3,4,5,6]" }
+      api: { description: "API Android", default: "34" }
+      profil: { description: "Profil emulator", default: "pixel_tablet" }
 permissions: { contents: read }
 defaults: { run: { shell: bash } }
 env: { R: SIDIGIT-23/sidigit-rilis }
@@ -25,10 +27,10 @@ jobs:
         run: gh release download "$DRAF" -R "$R" -p sidigit-omr-uji.apk -D uji
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: ${{ inputs.api }}
           arch: x86_64
           target: google_apis
-          profile: pixel_tablet
+          profile: ${{ inputs.profil }}
           ram-size: 4096M
           disk-size: 6G
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
@@ -38,5 +40,5 @@ jobs:
         env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}", DRAF: "${{ inputs.draf }}", N: "${{ matrix.n }}", HASIL: "${{ job.status }}" }
         run: |
           test -d gambar || exit 0
-          tar -czf "ulang-$N-$HASIL.tar.gz" gambar/logcat.txt
-          gh release upload "$DRAF" "ulang-$N-$HASIL.tar.gz" -R "$R" --clobber
+          tar -czf "ulang-${{ inputs.program }}-${{ inputs.api }}-$N-$HASIL.tar.gz" gambar/logcat.txt
+          gh release upload "$DRAF" "ulang-${{ inputs.program }}-${{ inputs.api }}-$N-$HASIL.tar.gz" -R "$R" --clobber
