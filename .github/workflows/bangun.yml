@@ -61,7 +61,7 @@ jobs:
             spctl -a -t open --context context:primary-signature -v dist/macos/*.dmg
             xcrun stapler validate dist/macos/*.dmg
           else
-            bash scripts/build-macos-universal.sh
+            echo "::error::Paket Mac bertanda tangan tidak terunduh dari draf bahan-$TAG"; exit 1
           fi
       - uses: actions/upload-artifact@v4
         with:
