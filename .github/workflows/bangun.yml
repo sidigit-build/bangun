@@ -1,4 +1,4 @@
-# Bangun installer SIDIGIT (macOS .dmg, Windows setup .exe, APK SIDIGIT Pindai) dari kode
+# Bangun installer SIDIGIT (macOS .dmg, Windows setup .exe) dari kode
 # sumber privat SIDIGIT-23/sidigit-omr, lalu terbitkan di Releases SIDIGIT-23/sidigit-rilis.
 #
 # Repo ini publik di organisasi sidigit-build sehingga GitHub Actions gratis. Kode sumber tetap
@@ -16,10 +16,6 @@ on:
       tag:
         description: "Tag rilis di sidigit-omr (mis. omr-v0.3.1)"
         required: true
-      android:
-        description: "Sertakan APK Android (kuncinya masih kunci uji)"
-        type: boolean
-        default: false
 
 permissions: { contents: read }
 
@@ -101,39 +97,8 @@ jobs:
             dist/windows/*-setup.exe
             dist/windows/*.zip
 
-  android:
-    if: ${{ inputs.android }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.tag }}", token: "${{ secrets.SIDIGIT_TOKEN }}" }
-      - uses: dtolnay/rust-toolchain@stable
-        with: { targets: "aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android" }
-      - uses: Swatinem/rust-cache@v2
-      - name: cargo-ndk
-        run: cargo install cargo-ndk --locked
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: "17" }
-      - uses: subosito/flutter-action@v2
-        with: { channel: stable, cache: true }
-      - name: Tes aplikasi Android
-        run: cd apps/sidigit_pindai && flutter pub get && flutter analyze && flutter test
-      - name: Build libsidigit_omr.so + APK SIDIGIT Pindai
-        run: |
-          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
-          bash scripts/build-android.sh --apk
-          (cd dist/android && zip -r sidigit-omr-android-jniLibs.zip jniLibs)
-          for f in dist/android/app-*-release.apk; do mv "$f" "${f/app-/sidigit-pindai-}"; done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: sidigit-omr-android
-          path: |
-            dist/android/*.zip
-            dist/android/*.apk
-
   release:
-    needs: [test, macos, windows, android]
-    if: ${{ !cancelled() && needs.test.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success' && (needs.android.result == 'success' || !inputs.android) }}
+    needs: [test, macos, windows]
     runs-on: ubuntu-latest
     env:
       TAG: ${{ inputs.tag }}
@@ -165,7 +130,7 @@ jobs:
       - name: Checksum SHA-256
         run: |
           cd artifacts
-          find . -type f \( -name '*.dmg' -o -name '*-setup.exe' -o -name '*.zip' -o -name '*.apk' \) -exec sha256sum {} + | sed 's#  \./[^/]*/#  #' > SHA256SUMS.txt
+          find . -type f \( -name '*.dmg' -o -name '*-setup.exe' -o -name '*.zip' \) -exec sha256sum {} + | sed 's#  \./[^/]*/#  #' > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
@@ -182,5 +147,4 @@ jobs:
             artifacts/**/*.dmg
             artifacts/**/*-setup.exe
             artifacts/**/*.zip
-            artifacts/**/*.apk
             artifacts/update.json
