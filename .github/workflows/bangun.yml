@@ -16,6 +16,10 @@ on:
       tag:
         description: "Tag rilis di sidigit-omr (mis. omr-v0.3.1)"
         required: true
+      android:
+        description: "Sertakan APK Android (kuncinya masih kunci uji)"
+        type: boolean
+        default: false
 
 permissions: { contents: read }
 
@@ -98,6 +102,7 @@ jobs:
             dist/windows/*.zip
 
   android:
+    if: ${{ inputs.android }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -128,6 +133,7 @@ jobs:
 
   release:
     needs: [test, macos, windows, android]
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success' && (needs.android.result == 'success' || !inputs.android) }}
     runs-on: ubuntu-latest
     env:
       TAG: ${{ inputs.tag }}
