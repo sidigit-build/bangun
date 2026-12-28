@@ -135,6 +135,9 @@ jobs:
           p=""; for b in $ABI; do case $b in x86_64) p="$p,android-x64";; arm64-v8a) p="$p,android-arm64";; esac; done
           P="${p#,}" bash kode/office/android/senyap.sh apk-uji bash -c 'cd kode/apps/sidigit_pindai && flutter build apk --debug --target-platform "$P"'
           cp kode/apps/sidigit_pindai/build/app/outputs/flutter-apk/app-debug.apk sidigit-omr-uji.apk; ls -l *.apk
+          P="${p#,}" bash kode/office/android/senyap.sh apk-rilis bash -c 'cd kode/apps/sidigit_pindai && flutter build apk --release --split-per-abi --target-platform "$P"'
+          for f in kode/apps/sidigit_pindai/build/app/outputs/flutter-apk/app-*-release.apk; do b="${f##*/app-}"; cp "$f" "sidigit-omr-rilis-${b%-release.apk}.apk"; done
+          ls -l *.apk
           isi="$(unzip -l sidigit-omr-uji.apk)"
           for a in ${{ join(fromJSON(inputs.app), ' ') }}; do for b in $ABI; do
             case $a in wordcraft) n=word;; deckcraft) n=slide;; gridcraft) n=cell;; esac
@@ -185,3 +188,35 @@ jobs:
           test -d gambar || exit 0
           tar -czf "gambar-${{ matrix.program }}-${{ matrix.nama }}.tar.gz" gambar
           gh release upload "${{ inputs.draf }}" "gambar-${{ matrix.program }}-${{ matrix.nama }}.tar.gz" -R "$R" --clobber
+
+  # APK rilis (R8). Kuncinya masih kunci uji: hanya untuk dicoba, bukan untuk dibagikan.
+  emulator-rilis:
+    if: inputs.emulator && contains(inputs.abi, 'x86_64')
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false, path: kode }
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}" }
+        run: gh release download "${{ inputs.draf }}" -R "$R" -p sidigit-omr-rilis-x86_64.apk -D uji
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          ram-size: 4096M
+          disk-size: 6G
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash kode/office/android/uji-rilis.sh uji/sidigit-omr-rilis-x86_64.apk gambar ${{ join(fromJSON(inputs.program), ' ') }}; k=$?; adb logcat -d > gambar/logcat.txt; exit $k
+      - if: always()
+        env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}" }
+        run: |
+          test -d gambar || exit 0
+          tar -czf gambar-rilis.tar.gz gambar
+          gh release upload "${{ inputs.draf }}" gambar-rilis.tar.gz -R "$R" --clobber
