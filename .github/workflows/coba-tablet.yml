@@ -1,0 +1,42 @@
+# Ulangi uji satu program di beberapa tablet sekaligus, memakai APK yang sudah ada di draf.
+name: Coba tablet
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: "Cabang atau commit sidigit-omr", required: true }
+      draf: { description: "Draf berisi APK", required: true }
+      program: { description: "word, slide, atau cell", default: "cell" }
+      ulang: { description: "Nomor (JSON)", default: "[1,2,3,4,5,6]" }
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+env: { R: SIDIGIT-23/sidigit-rilis }
+jobs:
+  tablet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { n: "${{ fromJSON(inputs.ulang) }}" } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false, path: kode }
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}", DRAF: "${{ inputs.draf }}" }
+        run: gh release download "$DRAF" -R "$R" -p sidigit-omr-uji.apk -D uji
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_tablet
+          ram-size: 4096M
+          disk-size: 6G
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash kode/office/android/uji-emulator.sh uji/sidigit-omr-uji.apk gambar ${{ inputs.program }}; k=$?; adb logcat -d > gambar/logcat.txt; exit $k
+      - if: always()
+        env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}", DRAF: "${{ inputs.draf }}", N: "${{ matrix.n }}", HASIL: "${{ job.status }}" }
+        run: |
+          test -d gambar || exit 0
+          tar -czf "ulang-$N-$HASIL.tar.gz" gambar/logcat.txt
+          gh release upload "$DRAF" "ulang-$N-$HASIL.tar.gz" -R "$R" --clobber
