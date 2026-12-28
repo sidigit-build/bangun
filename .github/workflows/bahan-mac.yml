@@ -49,6 +49,30 @@ jobs:
       - if: matrix.bagian != 'sidigit' && steps.simpan.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with: { path: hasil, key: "${{ steps.simpan.outputs.cache-primary-key }}" }
+      # Runner ini Intel, jadi hanya biner x86_64 yang dibuka. Fotonya hanya masuk draf.
+      - name: Foto terang dan gelap
+        if: matrix.bagian != 'sidigit' && matrix.target == 'x86_64-apple-darwin'
+        continue-on-error: true
+        run: |
+          python3 -m venv v && v/bin/pip -q install python-docx python-pptx openpyxl; mkdir -p foto uji
+          v/bin/python - <<'P'
+          import docx, pptx, openpyxl
+          from openpyxl.chart import BarChart, Reference
+          d = docx.Document(); d.add_heading("Laporan Kegiatan Sekolah", 1); d.add_paragraph("Paragraf pertama berisi teks biasa.")
+          for x in ("Butir satu", "Butir dua"): d.add_paragraph(x, style="List Bullet")
+          d.save("uji/wordcraft.docx")
+          p = pptx.Presentation(); s = p.slides.add_slide(p.slide_layouts[0]); s.shapes.title.text = "Rapat Guru"; s.placeholders[1].text = "Semester Genap"; p.save("uji/deckcraft.pptx")
+          w = openpyxl.Workbook(); a = w.active; a.title = "Nilai"
+          for r in (["Nama", "Tugas", "Ujian"], ["Murid A", 80, 90], ["Murid B", 70, 75]): a.append(r)
+          c = BarChart(); c.add_data(Reference(a, min_col=2, max_col=3, min_row=1, max_row=3), titles_from_data=True); a.add_chart(c, "F2"); w.save("uji/gridcraft.xlsx")
+          P
+          b="$(find hasil -maxdepth 1 -type f -perm -u+x -name 'sidigit-*' | head -1)"; f="$(ls uji/${{ matrix.bagian }}.*)"
+          for m in terang gelap; do
+            if [ $m = gelap ]; then defaults write -g AppleInterfaceStyle Dark; osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true' || true; sleep 4; fi
+            HOME="$RUNNER_TEMP/rumah-$m" "$b" "$PWD/$f" > /dev/null 2>&1 & p=$!; sleep 45; screencapture -x "foto/${{ matrix.bagian }}-$m.png"; kill $p || true; sleep 4
+          done
+          tar -czf "foto-${{ matrix.bagian }}.tar.gz" foto
+          GH_TOKEN="${{ secrets.SIDIGIT_TOKEN }}" gh release upload "${{ inputs.draf }}" "foto-${{ matrix.bagian }}.tar.gz" -R SIDIGIT-23/sidigit-rilis --clobber
       - name: Titipkan di draf
         env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}" }
         run: |
