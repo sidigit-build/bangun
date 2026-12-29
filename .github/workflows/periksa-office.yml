@@ -1,0 +1,49 @@
+# Pemeriksaan kompilasi dan tes terarah untuk Word/Slide/Cell. Tidak menerbitkan apa pun.
+name: Periksa Office
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: "Cabang sidigit-omr", required: true }
+      app: { description: "wordcraft, deckcraft, atau gridcraft", required: true }
+      paket: { description: "Paket cargo, dipisah spasi", required: true }
+      saring: { description: "Saringan nama tes; kosong = semua; 'periksa' = kompilasi saja", default: "periksa" }
+
+run-name: "Periksa ${{ inputs.app }} (${{ inputs.saring }})"
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+
+jobs:
+  periksa:
+    name: periksa
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0", CARGO_INCREMENTAL: "0" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.ref }}", path: src, token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache/restore@v4
+        id: simpan
+        with:
+          path: ${{ runner.temp }}/target
+          key: periksa-${{ inputs.app }}-${{ github.run_id }}
+          restore-keys: periksa-${{ inputs.app }}-
+      - name: Jalankan
+        env: { APP: "${{ inputs.app }}", PAKET: "${{ inputs.paket }}", SARING: "${{ inputs.saring }}" }
+        run: |
+          k="$RUNNER_TEMP/office"; kode=0
+          sudo apt-get update -qq >/dev/null; sudo apt-get install -y -qq libgtk-3-dev libxkbcommon-dev libasound2-dev libudev-dev libcups2-dev libdbus-1-dev >/dev/null 2>&1 || true
+          bash src/office/siapkan.sh "$APP" "$k" > "$RUNNER_TEMP/s.log" 2>&1 || { tail -20 "$RUNNER_TEMP/s.log"; exit 1; }
+          export CRAFT_FONTS_DIR="$k/craft-fonts" CRAFT_I18N_DIR="$k/i18n" CARGO_TARGET_DIR="$RUNNER_TEMP/target"
+          find "$CARGO_TARGET_DIR" -type d -path '*/.fingerprint/*' -name "$APP*" -prune -exec rm -rf {} + 2>/dev/null || true
+          cd "$k/$APP"; a=(); for p in $PAKET; do a+=(-p "$p"); done
+          # Log ini publik: hanya baris galat dan nama tes yang ditampilkan.
+          if [ "$SARING" = periksa ]; then cargo check --locked --tests "${a[@]}" > "$RUNNER_TEMP/l" 2>&1 || kode=$?
+          else cargo test --locked --no-fail-fast "${a[@]}" -- $SARING > "$RUNNER_TEMP/l" 2>&1 || kode=$?; fi
+          grep -E '^error|^ +--> |^ +(= note|\|.*(expected|found|not found|unused|no method|no field|missing|cannot|trait|borrow|move))|^warning: unused|^test .*FAILED|^test result' "$RUNNER_TEMP/l" | tail -400 || true
+          grep -A4 "panicked at" "$RUNNER_TEMP/l" | cut -c1-500 | tail -300 || true
+          echo "KODE $kode"; exit $kode
+      - if: always()
+        uses: actions/cache/save@v4
+        with: { path: "${{ runner.temp }}/target", key: "${{ steps.simpan.outputs.cache-primary-key }}" }
