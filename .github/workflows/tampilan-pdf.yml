@@ -59,7 +59,7 @@ jobs:
               grep -E '^test result' "$RUNNER_TEMP/tes.log" || true ;;
             ponsel)
               cd "$d"
-              SIDIGIT_FOTO="$GITHUB_WORKSPACE/gambar" cargo test --no-fail-fast -p pdfcraft-ui-egui --test ponsel -- --test-threads=3 $SARING > "$RUNNER_TEMP/tes.log" 2>&1 || kode=1
+              SIDIGIT_FOTO="$GITHUB_WORKSPACE/gambar" cargo test --no-fail-fast -p pdfcraft-ui-egui --test ponsel -- --test-threads=1 $SARING > "$RUNNER_TEMP/tes.log" 2>&1 || kode=1
               mkdir -p "$CATATAN_CI"; cp "$RUNNER_TEMP/tes.log" "$CATATAN_CI/pdf-ponsel.log"
               grep -E '^test result' "$RUNNER_TEMP/tes.log" || true
               cd "$GITHUB_WORKSPACE"; [ ! -d gambar ] || tar -czf gambar-pdf-ponsel.tar.gz gambar ;;

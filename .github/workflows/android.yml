@@ -60,7 +60,7 @@ jobs:
             gridcraft) t cell -p sidigit-cell-android; t mesin -p gridcraft-engine --lib -- pemulihan; t layar -p gridcraft-ui-egui --lib -- touch_ leaving_the_app a_narrow_window ;;
             pdfcraft)
               t pdf -p sidigit-pdf-android
-              SIDIGIT_FOTO="$PWD/gambar" t ponsel -p pdfcraft-ui-egui --test ponsel -- --test-threads=2
+              SIDIGIT_FOTO="$PWD/gambar" t ponsel -p pdfcraft-ui-egui --test ponsel -- --test-threads=1
               [ ! -d gambar ] || tar -czf gambar-ponsel.tar.gz gambar ;;
           esac
           exit $kode
