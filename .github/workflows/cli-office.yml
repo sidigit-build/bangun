@@ -50,12 +50,17 @@ jobs:
           # Log ini publik: keluaran kompilator tidak ditampilkan utuh.
           cargo build --release --locked -p "$APP-cli" --target $T > "$RUNNER_TEMP/b.log" 2>&1 || kode=$?
           grep -E '^error|^ +--> |Finished' "$RUNNER_TEMP/b.log" | tail -60 || true
-          exit $kode
+          [ $kode = 0 ] || exit $kode
+          # Pemotret tampilan tanpa jendela; gagal di sini tidak menggugurkan CLI.
+          case "$APP" in gridcraft) c=snapshot;; *) c=ui_shot;; esac
+          cargo build --release --locked -p "$APP-ui-egui" --example $c --target $T > "$RUNNER_TEMP/p.log" 2>&1 || true
+          grep -E '^error|^ +--> |Finished' "$RUNNER_TEMP/p.log" | tail -40 || true
       - name: Titipkan di draf
         env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}" }
         run: |
           n="cli-${{ matrix.app }}-${{ matrix.sumber }}.tar.gz"; mkdir h
           cp "$RUNNER_TEMP/target/$T/release/${{ matrix.app }}-cli" "$RUNNER_TEMP/commit" h/
+          for c in snapshot ui_shot; do f="$RUNNER_TEMP/target/$T/release/examples/$c"; [ ! -f "$f" ] || cp "$f" "h/potret-${{ matrix.app }}"; done
           tar -C h -czf "$n" .
           for i in 1 2 3; do gh release upload "${{ inputs.draf }}" "$n" -R SIDIGIT-23/sidigit-rilis --clobber && exit 0; sleep 20; done; exit 1
       - if: always()
