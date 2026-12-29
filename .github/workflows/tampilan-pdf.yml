@@ -1,0 +1,82 @@
+# Periksa, tes, dan potret tampilan SIDIGIT PDF (pdfcraft-main) di Linux. Tidak menerbitkan apa pun.
+# Log dan artefak repo ini publik: keluaran kompilator dan gambar hanya ke draf SIDIGIT-23/sidigit-rilis.
+name: Tampilan SIDIGIT PDF
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: "Cabang sidigit-omr", required: true }
+      draf: { description: "Draf rilis penampung (sudah dibuat)", required: true }
+      kerja: { description: "Daftar JSON: periksa, tes, foto, foto-lama", default: '["periksa"]' }
+      saring: { description: "Saringan nama tes; kosong = semua", default: "" }
+      adegan: { description: "Adegan yang dipotret; kosong = semua", default: "" }
+
+run-name: "Tampilan PDF ${{ inputs.kerja }}"
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+
+jobs:
+  kerja:
+    name: ${{ matrix.kerja }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    strategy: { fail-fast: false, matrix: { kerja: "${{ fromJSON(inputs.kerja) }}" } }
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      CATATAN_CI: ${{ github.workspace }}/catatan
+      CATATAN_POLOS: "1"
+      KERJA: ${{ matrix.kerja }}
+      R: SIDIGIT-23/sidigit-rilis
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@v4
+        with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false, path: kode }
+      - uses: actions/checkout@v4
+        if: matrix.kerja == 'foto-lama'
+        with: { repository: SIDIGIT-23/sidigit-omr, ref: 7017d9ee0c31512a1153d3965cc79606e409c5ea, token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false, path: lama }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache/restore@v4
+        id: simpan
+        with:
+          path: ${{ runner.temp }}/target
+          key: tampilan-pdf-${{ matrix.kerja == 'periksa' && 'periksa' || 'bangun' }}-${{ hashFiles('kode/pdfcraft-main/Cargo.lock') }}
+      - name: Jalankan
+        env: { SARING: "${{ inputs.saring }}", POTRET_SARING: "${{ inputs.adegan }}", PDFCRAFT_SYSTEM_FONTS: "0" }
+        run: |
+          sudo apt-get update -qq >/dev/null; sudo apt-get install -y -qq mesa-vulkan-drivers libgtk-3-dev libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev libcups2-dev libdbus-1-dev imagemagick >/dev/null 2>&1 || true
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/target"
+          s="$PWD/kode/office/android/senyap.sh"; d="$PWD/kode/pdfcraft-main"; kode=0
+          find "$CARGO_TARGET_DIR" -type d -path '*/.fingerprint/*' -name 'pdfcraft*' -prune -exec rm -rf {} + 2>/dev/null || true
+          case "$KERJA" in
+            periksa) cd "$d"; bash "$s" pdf-periksa cargo check --tests -p pdfcraft-ui-egui -p pdfcraft-engine || kode=1 ;;
+            tes)
+              cd "$d"
+              cargo test --no-fail-fast -p pdfcraft-ui-egui -p pdfcraft-engine -- $SARING > "$RUNNER_TEMP/tes.log" 2>&1 || kode=1
+              mkdir -p "$CATATAN_CI"; cp "$RUNNER_TEMP/tes.log" "$CATATAN_CI/pdf-tes.log"
+              grep -E '^test result' "$RUNNER_TEMP/tes.log" || true ;;
+            foto|foto-lama)
+              if [ "$KERJA" = foto-lama ]; then
+                sed 's/pdfcraft_ui_egui::tema_sidigit::tema()/tema_lama()/' "$d/crates/ui-egui/tests/potret.rs" > lama/pdfcraft-main/crates/ui-egui/tests/potret.rs
+                d="$PWD/lama/pdfcraft-main"; export POTRET_LAMA=1
+              fi
+              g="$PWD/gambar"; cd "$d"
+              POTRET="$g" bash "$s" "pdf-$KERJA" cargo test -p pdfcraft-ui-egui --test potret -- --ignored || kode=1
+              cd "$GITHUB_WORKSPACE"; ls gambar 2>/dev/null | wc -l
+              [ ! -d gambar ] || tar -czf "gambar-pdf-$KERJA.tar.gz" gambar ;;
+          esac
+          exit $kode
+      - if: always()
+        env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}" }
+        run: |
+          shopt -s nullglob; f=(gambar-pdf-*.tar.gz catatan/*.log)
+          [ ${#f[@]} = 0 ] || for i in 1 2 3; do gh release upload "${{ inputs.draf }}" "${f[@]}" -R "$R" --clobber && break; sleep 15; done
+      # Hanya pustaka luar yang disimpan: kecil, dan kode kita selalu dikompilasi ulang.
+      - if: always() && steps.simpan.outputs.cache-hit != 'true' && matrix.kerja != 'foto-lama'
+        run: |
+          cd "$RUNNER_TEMP/target/debug" && rm -rf incremental examples .fingerprint/pdfcraft* build/pdfcraft* deps/*pdfcraft* deps/it-* deps/perf-* deps/play-* deps/potret-* deps/page_shadows-*; du -sh .
+      - if: always() && steps.simpan.outputs.cache-hit != 'true' && matrix.kerja != 'foto-lama'
+        uses: actions/cache/save@v4
+        with: { path: "${{ runner.temp }}/target", key: "${{ steps.simpan.outputs.cache-primary-key }}" }
