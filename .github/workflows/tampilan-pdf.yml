@@ -7,7 +7,7 @@ on:
     inputs:
       ref: { description: "Cabang sidigit-omr", required: true }
       draf: { description: "Draf rilis penampung (sudah dibuat)", required: true }
-      kerja: { description: "Daftar JSON: periksa, tes, foto, foto-lama", default: '["periksa"]' }
+      kerja: { description: "Daftar JSON: periksa, tes, foto, foto-lama, ponsel", default: '["periksa"]' }
       saring: { description: "Saringan nama tes; kosong = semua", default: "" }
       adegan: { description: "Adegan yang dipotret; kosong = semua", default: "" }
 
@@ -57,6 +57,12 @@ jobs:
               cargo test --no-fail-fast -p pdfcraft-ui-egui -p pdfcraft-engine -- $SARING > "$RUNNER_TEMP/tes.log" 2>&1 || kode=1
               mkdir -p "$CATATAN_CI"; cp "$RUNNER_TEMP/tes.log" "$CATATAN_CI/pdf-tes.log"
               grep -E '^test result' "$RUNNER_TEMP/tes.log" || true ;;
+            ponsel)
+              cd "$d"
+              SIDIGIT_FOTO="$GITHUB_WORKSPACE/gambar" cargo test --no-fail-fast -p pdfcraft-ui-egui --test ponsel -- --test-threads=3 $SARING > "$RUNNER_TEMP/tes.log" 2>&1 || kode=1
+              mkdir -p "$CATATAN_CI"; cp "$RUNNER_TEMP/tes.log" "$CATATAN_CI/pdf-ponsel.log"
+              grep -E '^test result' "$RUNNER_TEMP/tes.log" || true
+              cd "$GITHUB_WORKSPACE"; [ ! -d gambar ] || tar -czf gambar-pdf-ponsel.tar.gz gambar ;;
             foto|foto-lama)
               if [ "$KERJA" = foto-lama ]; then
                 sed 's/pdfcraft_ui_egui::tema_sidigit::tema()/tema_lama()/' "$d/crates/ui-egui/tests/potret.rs" > lama/pdfcraft-main/crates/ui-egui/tests/potret.rs
@@ -74,9 +80,9 @@ jobs:
           shopt -s nullglob; f=(gambar-pdf-*.tar.gz catatan/*.log)
           [ ${#f[@]} = 0 ] || for i in 1 2 3; do gh release upload "${{ inputs.draf }}" "${f[@]}" -R "$R" --clobber && break; sleep 15; done
       # Hanya pustaka luar yang disimpan: kecil, dan kode kita selalu dikompilasi ulang.
-      - if: always() && steps.simpan.outputs.cache-hit != 'true' && matrix.kerja != 'foto-lama'
+      - if: always() && steps.simpan.outputs.cache-hit != 'true' && matrix.kerja != 'foto-lama' && matrix.kerja != 'ponsel'
         run: |
-          cd "$RUNNER_TEMP/target/debug" && rm -rf incremental examples .fingerprint/pdfcraft* build/pdfcraft* deps/*pdfcraft* deps/it-* deps/perf-* deps/play-* deps/potret-* deps/page_shadows-*; du -sh .
-      - if: always() && steps.simpan.outputs.cache-hit != 'true' && matrix.kerja != 'foto-lama'
+          cd "$RUNNER_TEMP/target/debug" && rm -rf incremental examples .fingerprint/pdfcraft* build/pdfcraft* deps/*pdfcraft* deps/it-* deps/perf-* deps/play-* deps/potret-* deps/ponsel-* deps/page_shadows-*; du -sh .
+      - if: always() && steps.simpan.outputs.cache-hit != 'true' && matrix.kerja != 'foto-lama' && matrix.kerja != 'ponsel'
         uses: actions/cache/save@v4
         with: { path: "${{ runner.temp }}/target", key: "${{ steps.simpan.outputs.cache-primary-key }}" }

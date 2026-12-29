@@ -66,7 +66,7 @@ jobs:
       - if: always()
         env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}" }
         run: |
-          shopt -s nullglob; f=(gambar-ponsel.tar.gz catatan/*.log)
+          shopt -s nullglob; f=(gambar-ponsel*.tar.gz catatan/*.log)
           [ ${#f[@]} = 0 ] || gh release upload "${{ inputs.draf }}" "${f[@]}" -R "$R" --clobber
 
   aplikasi:
