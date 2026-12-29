@@ -46,18 +46,28 @@ jobs:
           # PDF membaca katalognya sendiri dari pdfcraft-main/i18n.
           [ "$APP" = pdfcraft ] || export CRAFT_I18N_DIR="$k/i18n"
           m="$k/$APP/Cargo.toml"; kode=0
-          t() { n=$1; shift; bash $s/senyap.sh kit-$n-$APP cargo test --manifest-path "$m" "$@" || kode=1; }
+          export HASIL="$RUNNER_TEMP/tes.log"
+          t() {
+            n=$1; shift
+            bash $s/senyap.sh kit-$n-$APP bash -o pipefail -c '"$@" 2>&1 | tee "$HASIL"' _ cargo test --manifest-path "$m" "$@" || kode=1
+            grep -h '^test result' "$HASIL" || true
+          }
           if [ "$APP" = pdfcraft ]; then t kit -p sidigit-android-kit --features berkas-jalur; else t kit -p sidigit-android-kit; fi
           case $APP in
             wordcraft) t mesin -p wordcraft-engine -- flushing_writes held_copies; t layar -p wordcraft-ui-egui --lib -- backstage ;;
             deckcraft) t slide -p sidigit-slide-android; t mesin -p deckcraft-engine --lib -- recovery; t layar -p deckcraft-ui-egui --lib -- backstage ;;
             gridcraft) t cell -p sidigit-cell-android; t mesin -p gridcraft-engine --lib -- pemulihan; t layar -p gridcraft-ui-egui --lib -- touch_ leaving_the_app a_narrow_window ;;
-            pdfcraft) t pdf -p sidigit-pdf-android; t layar -p pdfcraft-ui-egui --test it -- sentuh recovery print; t inti -p pdfcraft-ui-egui --lib -- idle_tests frame_guard ;;
+            pdfcraft)
+              t pdf -p sidigit-pdf-android
+              SIDIGIT_FOTO="$PWD/gambar" t ponsel -p pdfcraft-ui-egui --test ponsel -- --test-threads=2
+              [ ! -d gambar ] || tar -czf gambar-ponsel.tar.gz gambar ;;
           esac
           exit $kode
-      - if: failure()
+      - if: always()
         env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}" }
-        run: gh release upload "${{ inputs.draf }}" catatan/*.log -R "$R" --clobber
+        run: |
+          shopt -s nullglob; f=(gambar-ponsel.tar.gz catatan/*.log)
+          [ ${#f[@]} = 0 ] || gh release upload "${{ inputs.draf }}" "${f[@]}" -R "$R" --clobber
 
   aplikasi:
     if: inputs.tes
