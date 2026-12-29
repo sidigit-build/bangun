@@ -47,9 +47,13 @@ jobs:
             rm -rf "$k/$APP"; git clone -q --depth 1 "https://github.com/storytold/$APP.git" "$k/$APP"
           fi
           cd "$k/$APP"; git rev-parse HEAD | tee "$RUNNER_TEMP/commit"
+          # Cache hanya untuk pustaka luar: kode aplikasinya sendiri selalu dikompilasi ulang.
+          find "$CARGO_TARGET_DIR" -type d -path '*/.fingerprint/*' -name "$APP*" -prune -exec rm -rf {} + 2>/dev/null || true
+          sha256sum "$GITHUB_WORKSPACE/office/$APP.patch" 2>/dev/null | cut -c1-16 | tee -a "$RUNNER_TEMP/commit" || true
           # Log ini publik: keluaran kompilator tidak ditampilkan utuh.
           cargo build --release --locked -p "$APP-cli" --target $T > "$RUNNER_TEMP/b.log" 2>&1 || kode=$?
           grep -E '^error|^ +--> |Finished' "$RUNNER_TEMP/b.log" | tail -60 || true
+          echo "kode aplikasi dikompilasi: $(grep -c "Compiling $APP" "$RUNNER_TEMP/b.log" || true)"
           [ $kode = 0 ] || exit $kode
           # Pemotret tampilan tanpa jendela; gagal di sini tidak menggugurkan CLI.
           case "$APP" in gridcraft) c=snapshot;; *) c=ui_shot;; esac
