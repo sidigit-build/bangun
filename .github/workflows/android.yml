@@ -13,6 +13,7 @@ on:
       tes: { description: "Tes kit dan aplikasi", type: boolean, default: true }
       emulator: { description: "Uji di emulator", type: boolean, default: true }
       periksa: { description: "Hanya periksa kompilasi untuk Android, tanpa pustaka dan APK", type: boolean, default: false }
+      hanya_uji: { description: "Hanya uji emulator dengan APK yang sudah ada di draf", type: boolean, default: false }
 
 permissions: { contents: read }
 defaults: { run: { shell: bash } }
@@ -92,6 +93,7 @@ jobs:
         run: gh release upload "${{ inputs.draf }}" catatan/*.log -R "$R" --clobber
 
   office:
+    if: ${{ !inputs.hanya_uji }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
     strategy:
@@ -123,7 +125,7 @@ jobs:
 
   apk:
     needs: office
-    if: ${{ !inputs.periksa }}
+    if: ${{ !inputs.periksa && !inputs.hanya_uji }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -167,7 +169,7 @@ jobs:
           [ ${#f[@]} = 0 ] || gh release upload "${{ inputs.draf }}" "${f[@]}" -R "$R" --clobber
 
   emulator:
-    if: inputs.emulator
+    if: ${{ !cancelled() && inputs.emulator && (inputs.hanya_uji || needs.apk.result == 'success') }}
     needs: apk
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -208,7 +210,7 @@ jobs:
 
   # APK rilis (R8). Kuncinya masih kunci uji: hanya untuk dicoba, bukan untuk dibagikan.
   emulator-rilis:
-    if: inputs.emulator && contains(inputs.abi, 'x86_64')
+    if: ${{ !cancelled() && inputs.emulator && contains(inputs.abi, 'x86_64') && (inputs.hanya_uji || needs.apk.result == 'success') }}
     needs: apk
     runs-on: ubuntu-latest
     timeout-minutes: 60
