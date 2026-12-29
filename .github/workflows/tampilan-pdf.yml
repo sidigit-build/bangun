@@ -7,7 +7,7 @@ on:
     inputs:
       ref: { description: "Cabang sidigit-omr", required: true }
       draf: { description: "Draf rilis penampung (sudah dibuat)", required: true }
-      kerja: { description: "Daftar JSON: periksa, tes, foto, foto-lama, ponsel", default: '["periksa"]' }
+      kerja: { description: "Daftar JSON: periksa, tes, foto, foto-lama, ponsel, buka-dengan", default: '["periksa"]' }
       saring: { description: "Saringan nama tes; kosong = semua", default: "" }
       adegan: { description: "Adegan yang dipotret; kosong = semua", default: "" }
 
@@ -18,6 +18,7 @@ defaults: { run: { shell: bash } }
 jobs:
   kerja:
     name: ${{ matrix.kerja }}
+    if: ${{ inputs.kerja != '["buka-dengan"]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 200
     strategy: { fail-fast: false, matrix: { kerja: "${{ fromJSON(inputs.kerja) }}" } }
@@ -86,3 +87,21 @@ jobs:
       - if: always() && steps.simpan.outputs.cache-hit != 'true' && matrix.kerja != 'foto-lama' && matrix.kerja != 'ponsel'
         uses: actions/cache/save@v4
         with: { path: "${{ runner.temp }}/target", key: "${{ steps.simpan.outputs.cache-primary-key }}" }
+
+  # Pemasang dan paketnya memakai program pengganti: yang diuji hanya pendaftaran PDF di sistemnya.
+  buka-dengan:
+    name: buka dengan ${{ matrix.os }}
+    if: contains(inputs.kerja, 'buka-dengan')
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, macos-latest] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false, path: kode }
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress | Out-Null }
+          powershell -NoProfile -ExecutionPolicy Bypass -File kode\installer\windows\uji-buka-dengan.ps1
+      - if: runner.os == 'macOS'
+        run: bash kode/scripts/uji-buka-dengan-macos.sh
