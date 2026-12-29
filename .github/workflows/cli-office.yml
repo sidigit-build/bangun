@@ -1,0 +1,63 @@
+# Program baris perintah Word/Slide/Cell untuk Mac, alat uji terhadap berkas acuan di Mac pengembang.
+# "kita" = tag hulu yang dipatok + tambalan; "hulu" = main hulu tanpa tambalan, sebagai pembanding.
+# Hasil dititipkan di draf rilis SIDIGIT-23/sidigit-rilis, bukan di artefak publik.
+name: CLI Office untuk uji
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: "Cabang atau tag sidigit-omr", required: true }
+      draf: { description: "Nama draf rilis penampung (sudah dibuat)", required: true }
+      app: { description: "Daftar JSON", default: '["wordcraft","deckcraft","gridcraft"]' }
+      sumber: { description: "Daftar JSON", default: '["kita"]' }
+      runner: { description: "Runner", default: "macos-15" }
+
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+
+jobs:
+  cli:
+    name: ${{ matrix.app }} ${{ matrix.sumber }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(inputs.app) }}
+        sumber: ${{ fromJSON(inputs.sumber) }}
+    env: { MACOSX_DEPLOYMENT_TARGET: "11.0", CARGO_TERM_COLOR: never, CARGO_PROFILE_RELEASE_LTO: "off", T: aarch64-apple-darwin }
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: aarch64-apple-darwin }
+      - uses: actions/cache/restore@v4
+        id: simpan
+        with:
+          path: ${{ runner.temp }}/target
+          key: cli-${{ matrix.app }}-${{ matrix.sumber }}-${{ github.run_id }}
+          restore-keys: cli-${{ matrix.app }}-${{ matrix.sumber }}-
+      - name: Bangun
+        env: { APP: "${{ matrix.app }}", SUMBER: "${{ matrix.sumber }}" }
+        run: |
+          k="$RUNNER_TEMP/office"; kode=0
+          bash office/siapkan.sh "$APP" "$k" > "$RUNNER_TEMP/s.log" 2>&1 || { tail -20 "$RUNNER_TEMP/s.log"; exit 1; }
+          export CRAFT_FONTS_DIR="$k/craft-fonts" CRAFT_I18N_DIR="$k/i18n" CARGO_TARGET_DIR="$RUNNER_TEMP/target"
+          if [ "$SUMBER" = hulu ]; then
+            rm -rf "$k/$APP"; git clone -q --depth 1 "https://github.com/storytold/$APP.git" "$k/$APP"
+          fi
+          cd "$k/$APP"; git rev-parse HEAD | tee "$RUNNER_TEMP/commit"
+          # Log ini publik: keluaran kompilator tidak ditampilkan utuh.
+          cargo build --release --locked -p "$APP-cli" --target $T > "$RUNNER_TEMP/b.log" 2>&1 || kode=$?
+          grep -E '^error|^ +--> |Finished' "$RUNNER_TEMP/b.log" | tail -60 || true
+          exit $kode
+      - name: Titipkan di draf
+        env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}" }
+        run: |
+          n="cli-${{ matrix.app }}-${{ matrix.sumber }}.tar.gz"; mkdir h
+          cp "$RUNNER_TEMP/target/$T/release/${{ matrix.app }}-cli" "$RUNNER_TEMP/commit" h/
+          tar -C h -czf "$n" .
+          for i in 1 2 3; do gh release upload "${{ inputs.draf }}" "$n" -R SIDIGIT-23/sidigit-rilis --clobber && exit 0; sleep 20; done; exit 1
+      - if: always()
+        uses: actions/cache/save@v4
+        with: { path: "${{ runner.temp }}/target", key: "${{ steps.simpan.outputs.cache-primary-key }}" }
