@@ -12,6 +12,7 @@ on:
       abi: { description: "ABI (JSON)", default: '["x86_64"]' }
       tes: { description: "Tes kit dan aplikasi", type: boolean, default: true }
       emulator: { description: "Uji di emulator", type: boolean, default: true }
+      periksa: { description: "Hanya periksa kompilasi untuk Android, tanpa pustaka dan APK", type: boolean, default: false }
 
 permissions: { contents: read }
 defaults: { run: { shell: bash } }
@@ -41,14 +42,17 @@ jobs:
         run: |
           s=kode/office/android; k="$RUNNER_TEMP/kerja"
           bash $s/senyap.sh kit-siapkan-$APP bash $s/bangun.sh "$k" "$RUNNER_TEMP/hasil" x86_64 $APP
-          export CRAFT_FONTS_DIR="$k/craft-fonts" CRAFT_I18N_DIR="$k/i18n"
+          export CRAFT_FONTS_DIR="$k/craft-fonts"
+          # PDF membaca katalognya sendiri dari pdfcraft-main/i18n.
+          [ "$APP" = pdfcraft ] || export CRAFT_I18N_DIR="$k/i18n"
           m="$k/$APP/Cargo.toml"; kode=0
           t() { n=$1; shift; bash $s/senyap.sh kit-$n-$APP cargo test --manifest-path "$m" "$@" || kode=1; }
-          t kit -p sidigit-android-kit
+          if [ "$APP" = pdfcraft ]; then t kit -p sidigit-android-kit --features berkas-jalur; else t kit -p sidigit-android-kit; fi
           case $APP in
             wordcraft) t mesin -p wordcraft-engine -- flushing_writes held_copies; t layar -p wordcraft-ui-egui --lib -- backstage ;;
             deckcraft) t slide -p sidigit-slide-android; t mesin -p deckcraft-engine --lib -- recovery; t layar -p deckcraft-ui-egui --lib -- backstage ;;
             gridcraft) t cell -p sidigit-cell-android; t mesin -p gridcraft-engine --lib -- pemulihan; t layar -p gridcraft-ui-egui --lib -- touch_ leaving_the_app a_narrow_window ;;
+            pdfcraft) t pdf -p sidigit-pdf-android; t layar -p pdfcraft-ui-egui --test it -- sentuh recovery print; t inti -p pdfcraft-ui-egui --lib -- idle_tests frame_guard ;;
           esac
           exit $kode
       - if: failure()
@@ -91,22 +95,25 @@ jobs:
         with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false, path: kode }
       - uses: dtolnay/rust-toolchain@stable
       - name: Bangun pustaka
+        env: { SIDIGIT_PERIKSA: "${{ inputs.periksa && '1' || '' }}" }
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK" >/dev/null || true
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK"; test -d "$ANDROID_NDK_HOME"
           cargo install cargo-ndk --locked --quiet
           bash kode/office/android/senyap.sh "office-${{ matrix.app }}-${{ matrix.abi }}" \
             bash kode/office/android/bangun.sh "$RUNNER_TEMP/kerja" "$GITHUB_WORKSPACE/hasil" ${{ matrix.abi }} ${{ matrix.app }}
+          if [ -n "$SIDIGIT_PERIKSA" ]; then cp hasil/Cargo-*.lock catatan/; exit 0; fi
           ls -l "hasil/jniLibs/${{ matrix.abi }}"
           tar -C hasil -czf "android-${{ matrix.app }}-${{ matrix.abi }}.tar.gz" .
       - if: always()
         env: { GH_TOKEN: "${{ secrets.SIDIGIT_TOKEN }}" }
         run: |
-          shopt -s nullglob; f=(android-*.tar.gz catatan/*.log)
+          shopt -s nullglob; f=(android-*.tar.gz catatan/*.log catatan/*.lock)
           [ ${#f[@]} = 0 ] || gh release upload "${{ inputs.draf }}" "${f[@]}" -R "$R" --clobber
 
   apk:
     needs: office
+    if: ${{ !inputs.periksa }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -140,7 +147,7 @@ jobs:
           ls -l *.apk
           isi="$(unzip -l sidigit-omr-uji.apk)"
           for a in ${{ join(fromJSON(inputs.app), ' ') }}; do for b in $ABI; do
-            case $a in wordcraft) n=word;; deckcraft) n=slide;; gridcraft) n=cell;; esac
+            case $a in wordcraft) n=word;; deckcraft) n=slide;; gridcraft) n=cell;; pdfcraft) n=pdf;; esac
             [[ "$isi" == *"lib/$b/libsidigit_$n.so"* ]] || { echo "$n $b tidak ikut"; exit 1; }
           done; done
       - if: always()
