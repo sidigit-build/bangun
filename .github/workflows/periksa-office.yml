@@ -33,9 +33,10 @@ jobs:
         env: { APP: "${{ inputs.app }}", PAKET: "${{ inputs.paket }}", SARING: "${{ inputs.saring }}" }
         run: |
           k="$RUNNER_TEMP/office"; kode=0
-          sudo apt-get update -qq >/dev/null; sudo apt-get install -y -qq libgtk-3-dev libxkbcommon-dev libasound2-dev libudev-dev libcups2-dev libdbus-1-dev >/dev/null 2>&1 || true
-          bash src/office/siapkan.sh "$APP" "$k" > "$RUNNER_TEMP/s.log" 2>&1 || { tail -20 "$RUNNER_TEMP/s.log"; exit 1; }
-          export CRAFT_FONTS_DIR="$k/craft-fonts" CRAFT_I18N_DIR="$k/i18n" CARGO_TARGET_DIR="$RUNNER_TEMP/target"
+          sudo apt-get update -qq >/dev/null; sudo apt-get install -y -qq libgtk-3-dev libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev libcups2-dev libdbus-1-dev >/dev/null 2>&1 || true
+          SIDIGIT_FONT_LENGKAP=1 bash src/office/siapkan.sh "$APP" "$k" > "$RUNNER_TEMP/s.log" 2>&1 || { tail -20 "$RUNNER_TEMP/s.log"; exit 1; }
+          if [ "$APP" = wordcraft ]; then for d in "$k"/craft-i18n/locales/*/; do [ -e "$k/i18n/locales/$(basename "$d")" ] || cp -R "$d" "$k/i18n/locales/"; done; fi
+          export CRAFT_I18N_REQUIRED=1 CRAFT_FONTS_DIR="$k/craft-fonts" CRAFT_I18N_DIR="$k/i18n" CARGO_TARGET_DIR="$RUNNER_TEMP/target"
           find "$CARGO_TARGET_DIR" -type d -path '*/.fingerprint/*' -name "$APP*" -prune -exec rm -rf {} + 2>/dev/null || true
           cd "$k/$APP"; a=(); for p in $PAKET; do a+=(-p "$p"); done
           # Log ini publik: hanya baris galat dan nama tes yang ditampilkan.
