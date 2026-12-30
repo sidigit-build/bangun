@@ -24,6 +24,9 @@ on:
         type: boolean
         default: true
 
+      lama:
+        description: "Versi terbit yang diperbarui"
+        default: "1.0.0"
       office:
         description: "Sertakan SIDIGIT Office (hasil simpanan uji-office)"
         type: boolean
@@ -270,13 +273,14 @@ jobs:
           if ($gagal) { throw ($gagal -join "; ") }
           Write-Host "LULUS  mesin berhenti, program dan pendaftarannya hilang, jadwal tetap ada"
 
-      # Yang dialami sekolah: 0.13.1 yang terbit, berisi roster dan bel, lalu diperbarui.
-      - name: Perbarui dari 0.13.1
+      # Yang dialami sekolah: versi lama yang terbit, berisi roster dan bel, lalu diperbarui.
+      - name: Perbarui dari ${{ inputs.lama }}
         timeout-minutes: 20
         if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          $versiLama = "${{ inputs.lama }}"
           $app = "$env:LOCALAPPDATA\Programs\SIDIGIT-OMR"; $data = "$env:APPDATA\SIDIGIT-OMR\data"
           $office = "${{ inputs.office }}" -eq "true"
           $gagal = @()
@@ -288,8 +292,8 @@ jobs:
           Get-Process sidigit-bel, SIDIGIT-OMR -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
           Remove-Item "$env:APPDATA\SIDIGIT-OMR" -Recurse -Force -ErrorAction SilentlyContinue
           $lama = "$env:RUNNER_TEMP\lama.exe"
-          Invoke-WebRequest "https://github.com/SIDIGIT-23/sidigit-rilis/releases/download/omr-v0.13.1/SIDIGIT-OMR-0.13.1-windows-x64-setup.exe" -OutFile $lama
-          Cek "0.13.1 terpasang" ((Pasang $lama) -eq 0)
+          Invoke-WebRequest "https://github.com/SIDIGIT-23/sidigit-rilis/releases/download/omr-v$versiLama/SIDIGIT-OMR-$versiLama-windows-x64-setup.exe" -OutFile $lama
+          Cek "$versiLama terpasang" ((Pasang $lama) -eq 0)
           New-Item -ItemType Directory -Force "$data\agen" | Out-Null
           [IO.File]::WriteAllText("$data\agen\izin.json", '{"format":1,"akses":"tulis"}')
           @'
@@ -335,19 +339,19 @@ jobs:
           '@ | Set-Content "$env:RUNNER_TEMP\roster.py"
           $env:PYTHONUTF8 = "1"; $r = "$env:RUNNER_TEMP\roster.py"; $isi = "$env:RUNNER_TEMP\roster-lama.json"
           python $r "$app\sidigit-mcp.exe" isi $isi
-          Cek "roster dibuat dan disusun oleh 0.13.1" ($LASTEXITCODE -eq 0)
+          Cek "roster dibuat dan disusun oleh $versiLama" ($LASTEXITCODE -eq 0)
           $h = @(); 1..7 | ForEach-Object { $h += @{ jp = 0 } }
           $bel = @{ versi = 1; aktif = $true; volume = 0; setelan = @{ senyap = $true; tahan = $true }
             roster = @(@{ id = 1; nama = "Roster lama"; aktif = $true; mulai = 435; menit = 40; istirahat = @(); hari = $h; tambahan = @(@{ id = 1; nama = "Upacara"; acuan = @{ Pukul = 430 }; geser = 0; hari = @($true) * 7 }) }) }
           [IO.File]::WriteAllText("$data\bel.json", ($bel | ConvertTo-Json -Depth 8))
           New-Item -ItemType Directory -Force "$data\bel-suara" | Out-Null
           [IO.File]::WriteAllText("$data\bel-suara\rekaman sekolah.txt", "berkas pengguna")
-          # Jendela 0.13.1 dibuka sekali supaya datanya benar-benar ditulis versi itu.
+          # Jendela versi lama dibuka sekali supaya datanya benar-benar ditulis versi itu.
           $j = Start-Process "$app\SIDIGIT-OMR.exe" -PassThru; Start-Sleep 12; $null = $j.CloseMainWindow(); Start-Sleep 5
           if (-not $j.HasExited) { Stop-Process -Id $j.Id -Force }
           Start-Process "$app\sidigit-bel.exe" -ArgumentList "--jaga"; Start-Sleep 8
           $a = Sidik; Write-Host "       $($a.Count) berkas data: $(($a.Keys | Sort-Object) -join ', ')"
-          Cek "pembaruan 0.13.1 ke versi baru selesai" ((Pasang "$env:RUNNER_TEMP\setup.exe") -eq 0)
+          Cek "pembaruan $versiLama ke versi baru selesai" ((Pasang "$env:RUNNER_TEMP\setup.exe") -eq 0)
           $b = Sidik
           $ubah = @($a.Keys | Where-Object { $a[$_] -ne $b[$_] })
           if ($ubah) { Write-Host "       berubah: $($ubah -join ', ')" }
