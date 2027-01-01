@@ -43,7 +43,7 @@ jobs:
           if [ "$SARING" = periksa ]; then cargo check --locked --tests "${a[@]}" > "$RUNNER_TEMP/l" 2>&1 || kode=$?
           else cargo test --locked --no-fail-fast "${a[@]}" -- $SARING > "$RUNNER_TEMP/l" 2>&1 || kode=$?; fi
           grep -E '^error|^ +--> |^ +(= note|\|.*(expected|found|not found|unused|no method|no field|missing|cannot|trait|borrow|move))|^warning: unused|^test .*FAILED|^test result' "$RUNNER_TEMP/l" | tail -400 || true
-          grep -A4 "panicked at" "$RUNNER_TEMP/l" | cut -c1-500 | tail -300 || true
+          grep -A40 "panicked at" "$RUNNER_TEMP/l" | cut -c1-500 | tail -900 || true
           echo "KODE $kode"; exit $kode
       - if: always()
         uses: actions/cache/save@v4
