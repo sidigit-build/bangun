@@ -42,7 +42,7 @@ jobs:
       matrix:
         include:
           - { nama: SIDIGIT, folder: ".", paket: "--workspace --locked" }
-          - { nama: SIDIGIT-PDF, folder: pdfcraft-main, paket: "-p pdfcraft-ui-egui -p pdfcraft-engine" }
+          - { nama: SIDIGIT-PDF, folder: pdfcraft-main, paket: "-p pdfcraft-ui-egui -p pdfcraft-engine -p pdfcraft-annot -p pdfcraft-edit -p pdfcraft-sign -p pdfcraft-xfa -p pdfcraft-optimize" }
     steps:
       - uses: actions/checkout@v4
         with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false }
