@@ -1,0 +1,55 @@
+# Uji terarah SIDIGIT PDF di runner yang sama dengan uji-office.yml, bisa diulang untuk mencari
+# tes yang goyah. Tidak menerbitkan dan tidak mengunggah apa pun.
+name: Uji SIDIGIT PDF terarah
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: "Cabang sidigit-omr", required: true }
+      paket: { description: "Paket cargo, dipisah spasi", default: "pdfcraft-ui-egui" }
+      sasaran: { description: "Sasaran cargo, mis. '--test it' atau '--lib'; kosong = semua", default: "" }
+      saring: { description: "Nama tes dipisah spasi; kosong = semua", default: "" }
+      ulang: { description: "Berapa kali dijalankan", default: "1" }
+      beban: { description: "Jumlah proses pembeban CPU selama tes", default: "0" }
+      runner: { description: "Runner", default: "macos-15-intel" }
+
+run-name: "PDF terarah (${{ inputs.saring }}) x${{ inputs.ulang }} ${{ inputs.runner }}"
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+
+jobs:
+  uji:
+    name: uji
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 240
+    env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0", CARGO_INCREMENTAL: "0" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: SIDIGIT-23/sidigit-omr, ref: "${{ inputs.ref }}", token: "${{ secrets.SIDIGIT_TOKEN }}", persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache/restore@v4
+        id: simpan
+        with:
+          path: ${{ runner.temp }}/target
+          key: uji-pdf-${{ inputs.runner }}-${{ github.run_id }}
+          restore-keys: uji-pdf-${{ inputs.runner }}-
+      - name: Tes
+        working-directory: pdfcraft-main
+        env: { PAKET: "${{ inputs.paket }}", SASARAN: "${{ inputs.sasaran }}", SARING: "${{ inputs.saring }}", ULANG: "${{ inputs.ulang }}", BEBAN: "${{ inputs.beban }}" }
+        run: |
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/target"; L="$RUNNER_TEMP/tes.log"; kode=0
+          a=(); for p in $PAKET; do a+=(-p "$p"); done
+          # Log ini publik: hanya galat, nama tes, dan pesan panik yang ditampilkan.
+          cargo test --locked --no-run "${a[@]}" $SASARAN > "$L" 2>&1 || { grep -E '^error|^ +--> ' "$L" | tail -80; exit 1; }
+          for ((i = 0; i < BEBAN; i++)); do ( while :; do :; done ) & done
+          for ((i = 1; i <= ULANG; i++)); do
+            k=0; cargo test --locked --no-fail-fast "${a[@]}" $SASARAN -- $SARING > "$L" 2>&1 || k=$?
+            echo "== putaran $i: kode $k"; [ $k = 0 ] || kode=$k
+            grep -E '^error|^test .*FAILED|^test result: (FAILED|ok\. [1-9])|^UKUR ' "$L" | tail -60 || true
+            grep -A6 "panicked at" "$L" | cut -c1-500 | tail -120 || true
+          done
+          kill $(jobs -p) 2>/dev/null || true
+          exit $kode
+      - if: always()
+        uses: actions/cache/save@v4
+        with: { path: "${{ runner.temp }}/target", key: "${{ steps.simpan.outputs.cache-primary-key }}" }
